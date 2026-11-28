@@ -52,6 +52,14 @@ class PitchConfig:
     ~93 ms e passo de ~11,6 ms a 22.050 Hz. Em taxas de amostragem maiores, a
     janela em segundos diminui; o estimador valida se ela ainda é suficiente
     para ``fmin_hz``.
+
+    Limite superior: o YIN procura o primeiro mínimo a partir de
+    ``sr / fmax``. Quando a F0 real fica muito próxima desse limite, o mínimo
+    cai na borda da busca e o estimador escolhe o dobro do período (uma oitava
+    abaixo). Com ``fmax_hz=1000`` isso acontece em 987,77 Hz (B5). Para cobrir
+    C6 (1046,5 Hz) com margem, use ``fmax_hz=1200`` explicitamente; o valor
+    maior também aumenta a chance de frames de ruído serem classificados como
+    vozeados, então não é o padrão.
     """
 
     fmin_hz: float = 65.0

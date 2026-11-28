@@ -69,6 +69,57 @@ def test_pure_tone_is_detected_without_octave_error(frequency_hz: float) -> None
     )
 
 
+@pytest.mark.parametrize("frequency_hz", [987.77, 1046.5])
+def test_extended_fmax_covers_soprano_range_without_octave_error(frequency_hz: float) -> None:
+    """B5 e C6 exigem margem acima do limite de busca.
+
+    Com o padrão de 1000 Hz, 987,77 Hz (B5) cai uma oitava. Com 1200 Hz, B5 e
+    C6 (1046,5 Hz) são estimados corretamente.
+    """
+    frames = estimate_pitch(
+        sine_wave(frequency_hz),
+        SAMPLE_RATE,
+        PitchConfig(fmax_hz=1200.0),
+    )
+    central = frames_between(frames, 0.15, DURATION_SECONDS - 0.15)
+
+    assert voiced_frame_rate([frame.voiced for frame in central]) == pytest.approx(1.0)
+
+    estimated = median_voiced_frequency(central)
+    assert absolute_cents_error(estimated, frequency_hz) <= PITCH_TOLERANCE_CENTS
+    assert (
+        octave_error_rate(
+            [frame.frequency_hz for frame in central],
+            [frequency_hz] * len(central),
+        )
+        == 0.0
+    )
+
+
+def test_fmax_too_close_to_f0_causes_octave_down() -> None:
+    """Documenta a causa do erro de oitava observado em frequências altas.
+
+    O YIN procura o primeiro mínimo a partir de ``sr / fmax``. Com
+    ``fmax_hz=1000``, 987,77 Hz fica a menos de um período dessa borda e o pYIN
+    escolhe metade da frequência. Para cobrir B5/C6 use ``fmax_hz=1200``; o
+    valor maior também aumenta falsos vozeados em ruído, então não é o padrão.
+    """
+    frames = estimate_pitch(
+        sine_wave(987.77),
+        SAMPLE_RATE,
+        PitchConfig(fmax_hz=1000.0),
+    )
+    central = frames_between(frames, 0.15, DURATION_SECONDS - 0.15)
+
+    assert (
+        octave_error_rate(
+            [frame.frequency_hz for frame in central],
+            [987.77] * len(central),
+        )
+        == 1.0
+    )
+
+
 def test_silence_produces_no_pitch() -> None:
     frames = estimate_pitch(np.zeros(int(SAMPLE_RATE * 0.5)), SAMPLE_RATE)
 
