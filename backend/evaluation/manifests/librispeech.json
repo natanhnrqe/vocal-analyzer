@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "analysis_sample_rate_hz": 22050,
+  "recordings": [
+    {
+      "id": "libri1-fala-real",
+      "path": "../recordings/librispeech/libri1.wav",
+      "description": "Fala humana real (LibriSpeech, CC BY 4.0, via Librosa). Sem anotação de F0: uso qualitativo.",
+      "notes": []
+    },
+    {
+      "id": "libri2-fala-real",
+      "path": "../recordings/librispeech/libri2.wav",
+      "description": "Fala humana real (LibriSpeech, CC BY 4.0, via Librosa). Sem anotação de F0: uso qualitativo.",
+      "notes": []
+    },
+    {
+      "id": "libri3-fala-real",
+      "path": "../recordings/librispeech/libri3.wav",
+      "description": "Fala humana real (LibriSpeech, CC BY 4.0, via Librosa). Sem anotação de F0: uso qualitativo.",
+      "notes": []
+    }
+  ]
+}

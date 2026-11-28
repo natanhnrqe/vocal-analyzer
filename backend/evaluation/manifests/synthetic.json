@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "analysis_sample_rate_hz": 22050,
+  "recordings": [
+    {
+      "id": "sustained-range-mono",
+      "path": "../recordings/synthetic/sustained_range_mono.wav",
+      "description": "E2-C6 sustentados, mono; regiões grave, média e aguda.",
+      "notes": [
+        {
+          "start_seconds": 0.0,
+          "end_seconds": 2.0,
+          "frequency_hz": 82.41,
+          "label": "E2",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 2.5,
+          "end_seconds": 4.5,
+          "frequency_hz": 110.0,
+          "label": "A2",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 5.0,
+          "end_seconds": 7.0,
+          "frequency_hz": 130.81,
+          "label": "C3",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 7.5,
+          "end_seconds": 9.5,
+          "frequency_hz": 220.0,
+          "label": "A3",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 10.0,
+          "end_seconds": 12.0,
+          "frequency_hz": 261.63,
+          "label": "C4",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 12.5,
+          "end_seconds": 14.5,
+          "frequency_hz": 440.0,
+          "label": "A4",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 15.0,
+          "end_seconds": 17.0,
+          "frequency_hz": 880.0,
+          "label": "A5",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 17.5,
+          "end_seconds": 19.5,
+          "frequency_hz": 987.77,
+          "label": "B5",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 20.0,
+          "end_seconds": 22.0,
+          "frequency_hz": 1046.5,
+          "label": "C6",
+          "kind": "sustained"
+        }
+      ]
+    },
+    {
+      "id": "sustained-range-stereo",
+      "path": "../recordings/synthetic/sustained_range_stereo.wav",
+      "description": "Mesmas notas em estéreo (canal direito a 80%); valida o downmix.",
+      "notes": [
+        {
+          "start_seconds": 0.0,
+          "end_seconds": 2.0,
+          "frequency_hz": 82.41,
+          "label": "E2",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 2.5,
+          "end_seconds": 4.5,
+          "frequency_hz": 110.0,
+          "label": "A2",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 5.0,
+          "end_seconds": 7.0,
+          "frequency_hz": 130.81,
+          "label": "C3",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 7.5,
+          "end_seconds": 9.5,
+          "frequency_hz": 220.0,
+          "label": "A3",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 10.0,
+          "end_seconds": 12.0,
+          "frequency_hz": 261.63,
+          "label": "C4",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 12.5,
+          "end_seconds": 14.5,
+          "frequency_hz": 440.0,
+          "label": "A4",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 15.0,
+          "end_seconds": 17.0,
+          "frequency_hz": 880.0,
+          "label": "A5",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 17.5,
+          "end_seconds": 19.5,
+          "frequency_hz": 987.77,
+          "label": "B5",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 20.0,
+          "end_seconds": 22.0,
+          "frequency_hz": 1046.5,
+          "label": "C6",
+          "kind": "sustained"
+        }
+      ]
+    },
+    {
+      "id": "vibrato-a4",
+      "path": "../recordings/synthetic/vibrato_a4.wav",
+      "description": "A4 com vibrato de 50 cents a 5,5 Hz.",
+      "notes": [
+        {
+          "start_seconds": 0.0,
+          "end_seconds": 3.0,
+          "frequency_hz": 440.0,
+          "label": "A4-vibrato",
+          "kind": "vibrato",
+          "vibrato_depth_cents": 50.0,
+          "vibrato_rate_hz": 5.5
+        }
+      ]
+    },
+    {
+      "id": "transitions-a3-a4",
+      "path": "../recordings/synthetic/transitions_a3_a4.wav",
+      "description": "A3 -> glissando de 0,5 s -> A4; a janela do glissando fica entre as notas.",
+      "notes": [
+        {
+          "start_seconds": 0.0,
+          "end_seconds": 1.5,
+          "frequency_hz": 220.0,
+          "label": "A3",
+          "kind": "sustained"
+        },
+        {
+          "start_seconds": 2.0,
+          "end_seconds": 3.5,
+          "frequency_hz": 440.0,
+          "label": "A4",
+          "kind": "sustained"
+        }
+      ]
+    }
+  ]
+}

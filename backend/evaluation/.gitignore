@@ -1,0 +1,6 @@
+# Áudios de avaliação: pessoais ou regeneráveis, nunca versionados.
+recordings/**
+!recordings/.gitkeep
+
+# Resultados gerados; os números consolidados vão para docs/.
+results/
