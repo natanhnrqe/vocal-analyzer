@@ -68,11 +68,12 @@ roll, com oitava correta e exportação em MIDI.
 
 | Tarefa | Estado |
 | --- | --- |
-| T1.6 — estimador de F0 | **Concluída (parcial)**: pYIN implementado com testes sintéticos. Ainda sem avaliação em vozes reais. |
+| T1.6 — estimador de F0 | **Concluída (parcial)**: pYIN implementado; avaliação reproduzível com fixtures sintéticas e fala real ([doc 10](10-avaliacao-pitch.md)). Falta voz cantada com referência. |
 | T1.7 — frequência → nota | **Concluída**: `notes.py` e `NoteEvent.from_frequency`. |
-| T1.8 — erro de oitava e métrica | **Parcial**: métricas implementadas; mitigação de oitava ainda não existe. |
-| T1.9 — segmentação de notas | **Pendente**: `NoteEvent` existe como contrato, mas não é gerado. |
+| T1.8 — erro de oitava e métrica | **Parcial**: métricas e investigação da borda de `fmax` prontas; mitigação de oitava ainda não existe. |
+| T1.9 — segmentação de notas | **Pendente**: `NoteEvent` existe como contrato, mas não é gerado; aguarda política de confiança validada em voz real. |
 | T1.10 — endpoint de análise | **Pendente**: nenhum endpoint fictício foi criado. |
+| T1.15 — avaliação em dataset | **Iniciada**: ambiente e procedimento prontos (`backend/evaluation/`); dataset anotado de canto ainda não escolhido. |
 
 Os contratos de domínio (`PitchFrame`, `NoteEvent`, `AnalysisResult`) e os schemas
 Pydantic já existem, mas o fluxo HTTP de análise só deve ser implementado junto com o

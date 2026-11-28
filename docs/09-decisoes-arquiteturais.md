@@ -338,10 +338,12 @@ a API nem para a UI, e a avaliação precisa ser possível sem depender de um mo
 
 **Negativas / riscos**
 
-- pYIN erra uma oitava acima de ~950 Hz nos testes sintéticos; a faixa 65–1000 Hz não é
-  segura em toda a extensão.
+- O YIN inicia a busca em `sr / fmax`; com `fmax=1000` Hz, notas acima de ~975 Hz
+  (987,77 Hz = B5) saem uma oitava abaixo. Cobrir C6 exige `fmax_hz=1200`
+  explicitamente, o que também aumenta falsos vozeados em ruído.
 - pYIN é mais lento que YIN puro e não foi avaliado em tempo real.
-- A confiança do pYIN não é probabilidade calibrada de acerto.
+- A confiança do pYIN não é probabilidade calibrada de acerto; em fala real, o flag
+  `voiced` marca ~75% dos frames com confiança mediana ~0,01.
 
 ### Alternativas consideradas
 
@@ -354,3 +356,50 @@ a API nem para a UI, e a avaliação precisa ser possível sem depender de um mo
 - Segmentação de notas e mitigação de oitava (T1.8/T1.9).
 - Avaliação em dataset anotado (T1.15) antes de prometer precisão ao usuário.
 - Reavaliar CREPE se o baseline não atingir as metas em vozes reais.
+
+---
+
+## ADR-010 — Avaliação de pitch com manifesto, fixtures e fala real
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+O estimador precisa ser validado contra referências conhecidas antes da segmentação, mas:
+gravações de voz são dados pessoais; datasets anotados de canto (MIR-1K, PTDB-TUG)
+exigem escolha de licença e download pesado; e os números precisam ser reproduzíveis por
+qualquer pessoa que clone o repositório.
+
+### Decisão
+
+Criar `backend/evaluation/`, fora do pacote `app`:
+
+1. **Manifesto JSON versionado** com gravações e referências (notas sustentadas,
+   vibrato, transições). Áudios ficam em `evaluation/recordings/`, fora do controle de
+   versão.
+2. **Fixtures sintéticas "voz-like"** (empilhamento harmônico) geradas por script, com
+   referências exatas — cobrem E2–C6, vibrato de 50 cents e glissando.
+3. **Fala humana real** (LibriSpeech via Librosa, CC BY 4.0) apenas para checagem
+   qualitativa: vozeamento, saltos de oitava e confiança, sem métrica de erro.
+4. **CLI com saída JSON/Markdown** para consolidar os números.
+
+### Consequências
+
+**Positivas**
+
+- Resultados reproduzíveis sem versionar voz pessoal nem arquivos grandes.
+- O mesmo manifesto aceita gravações reais do usuário quando existirem.
+- Métricas, limitações e trade-offs ficam documentados com evidência.
+
+**Negativas / riscos**
+
+- Fixtures sintéticas não representam voz humana (formantes, respiração, creak).
+- Fala ≠ canto sustentado; não valida precisão de pitch em voz cantada.
+- Exige disciplina do usuário para gravar e anotar amostras com referência confiável.
+
+### Alternativas consideradas
+
+- Baixar MIR-1K/PTDB-TUG agora: licença e tamanho ainda não avaliados; adiado para T1.15.
+- Versionar gravações pessoais: viola privacidade e infla o repositório.
+- Avaliar só no CI com senoides: esconderia os problemas de voz real (confiança, oitava).

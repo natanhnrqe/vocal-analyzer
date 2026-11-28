@@ -300,6 +300,8 @@ As configurações são carregadas por `pydantic-settings` e armazenadas em
 vocal-analyzer/
 ├── frontend/            # React + TypeScript + Vite
 ├── backend/             # FastAPI + motor de áudio em Python
+│   ├── app/             # API, motor de áudio e schemas
+│   └── evaluation/      # Avaliação de pitch (CLI, manifesto, fixtures)
 ├── desktop/             # Documentação do empacotamento futuro (Tauri)
 ├── docs/                # Documentação técnica
 ├── .editorconfig
@@ -307,12 +309,16 @@ vocal-analyzer/
 └── README.md
 ```
 
+`backend/evaluation` é uma ferramenta de linha de comando, fora do pacote `app`: não
+entra na API e os áudios que avalia ficam fora do controle de versão.
+
 ## 13. O que ainda não existe
 
 - Banco de dados, ORM e migrações.
 - Autenticação e usuários.
-- Upload, armazenamento e análise de áudio.
-- Detecção de pitch, segmentação e piano roll.
+- Upload, armazenamento e análise de áudio via HTTP.
+- Segmentação de notas e piano roll.
+- Avaliação em dataset anotado de canto (o ambiente atual usa fixtures e fala real).
 - Catálogo de músicas, comparação e pontuação.
 - Correção vocal e separação de fontes.
 - Empacotamento desktop.

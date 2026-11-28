@@ -59,5 +59,12 @@ backend/
 │   ├── services/       # Casos de uso (ainda vazio por design)
 │   ├── audio_engine/   # DSP e teoria musical, sem dependência de HTTP
 │   └── main.py         # Fábrica da aplicação FastAPI
+├── evaluation/         # Avaliação de pitch (CLI, manifesto, fixtures)
 └── tests/              # Testes automatizados com pytest
 ```
+
+## Avaliação de pitch
+
+Para medir o estimador contra referências conhecidas (fixtures sintéticas, fala real ou
+gravações próprias), veja `evaluation/README.md` e
+`../docs/10-avaliacao-pitch.md`. Os áudios avaliados não são versionados.

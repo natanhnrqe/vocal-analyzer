@@ -310,7 +310,7 @@ registrada em `AnalysisResult.algorithm.parameters`.
 | Taxa de análise | 22.050 Hz | Definida pelo chamador; o estimador não reamostra. |
 | `frame_length` | 2048 amostras | Implementado; validado contra `fmin_hz`. |
 | `hop_length` | 256 amostras | Implementado (~11,6 ms a 22,05 kHz). |
-| Faixa de F0 | 65–1000 Hz | Implementado; `fmax` deve ficar abaixo de Nyquist. |
+| Faixa de F0 | 65–1000 Hz | Implementado; limite superior confiável é ~975 Hz (ver borda de busca). |
 | Resolução de pitch | 0,1 semitom | Implementado (`resolution` do pYIN). |
 | Downmix | média dos canais | Implementado para entradas `(amostras, canais)`. |
 | Suavização | — | Não implementada. |
@@ -324,6 +324,25 @@ Validações de configuração:
 - `frame_length` deve conter pelo menos ~2,5 períodos da menor F0; a 96 kHz, 2048
   amostras são insuficientes para 65 Hz e a chamada é rejeitada.
 - `hop_length ≤ frame_length` e `0 < resolution_semitones ≤ 1`.
+
+### Borda de busca em fmax (erro de oitava em notas agudas)
+
+O YIN procura o primeiro mínimo da função de diferença a partir de `sr / fmax`. Quando a
+F0 real fica muito próxima desse limite, o mínimo cai na borda da busca e o pYIN escolhe
+o dobro do período — a nota sai uma oitava abaixo, com 100% de confiança aparente.
+
+Medições (senoides puras, 22.050 Hz, frame 2048, hop 256):
+
+| `fmax_hz` | 987,77 Hz (B5) | 1046,5 Hz (C6) | Falsos vozeados em ruído |
+| --- | --- | --- | --- |
+| 1000 | −1200,8 cents (oitava) | −1200,8 cents (oitava) | ~6% dos frames |
+| 1100 | −0,8 cents | −0,8 cents | ~10% dos frames |
+| 1200 | −0,8 cents | −0,8 cents | ~12% dos frames |
+
+Consequência prática: com o padrão de 1000 Hz, a faixa confiável termina em ~975 Hz.
+Para avaliar soprano até C6, use `fmax_hz=1200` explicitamente — o valor maior aumenta
+falsos vozeados em ruído, por isso não é o padrão. Um ajuste definitivo (busca adaptativa
+ou pós-processamento de oitava) depende de dados de voz real (T1.15).
 
 > Esses valores são o ponto de partida medido, não uma garantia de qualidade em vozes
 > reais. O dataset de referência (T1.15) ainda não foi avaliado.
@@ -360,6 +379,10 @@ estimador:
 
 As métricas ignoram frames sem estimativa ou sem referência e rejeitam sequências
 incomparáveis, para não produzir números artificiais.
+
+O ambiente reproduzível que executa essas métricas contra gravações e referências vive em
+`backend/evaluation` (CLI, manifesto JSON e fixtures sintéticas); o procedimento e os
+resultados consolidados estão em [10 — Avaliação do estimador pYIN](10-avaliacao-pitch.md).
 
 ### Medições em sinais sintéticos
 
@@ -413,8 +436,17 @@ Implementado nesta etapa (Marco 1, parte inicial):
   (`backend/app/audio_engine/contracts.py`), espelhados em Pydantic na borda.
 - Estimador de F0 com `librosa.pyin` (`backend/app/audio_engine/pitch.py`).
 - Métricas de avaliação (`backend/app/audio_engine/metrics.py`).
+- Ambiente de avaliação reproduzível (`backend/evaluation/`), com manifesto de
+  referências, fixtures sintéticas e checagem qualitativa em fala real.
 - Testes com sinais sintéticos de 110, 220, 440 e 880 Hz, silêncio, ruído, estéreo e
-  trechos com frequências distintas.
+  trechos com frequências distintas, além de B5/C6 com `fmax_hz=1200`.
+
+Pendências técnicas identificadas na investigação da borda de busca:
+
+- Busca adaptativa de `fmax` ou pós-processamento de oitava para cobrir B5/C6 sem
+  aumentar falsos vozeados em ruído.
+- Política de confiança para a segmentação: em fala real, o flag `voiced` do pYIN marca
+  ~75% dos frames, mas a confiança mediana é ~0,01 — o flag sozinho não basta.
 
 Ainda fora do escopo:
 
