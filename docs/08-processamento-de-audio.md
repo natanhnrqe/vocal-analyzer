@@ -300,22 +300,33 @@ flowchart TD
     K --> L["Resultado estruturado<br/>+ exportação MIDI"]
 ```
 
-### Parâmetros iniciais propostos
+### Parâmetros implementados no estimador
 
-| Parâmetro | Valor inicial | Observação |
+A configuração padrão vive em `PitchConfig` (`backend/app/audio_engine/pitch.py`) e é
+registrada em `AnalysisResult.algorithm.parameters`.
+
+| Parâmetro | Valor padrão | Situação |
 | --- | --- | --- |
-| Taxa de análise | 22.050 Hz | Suficiente para voz; reduz custo. |
-| `frame_length` | 2048 amostras | ~93 ms a 22,05 kHz. |
-| `hop_length` | 256 amostras | ~11,6 ms entre quadros. |
-| Faixa de F0 | 65–1000 Hz | Configurável por perfil vocal. |
-| Limiar de voz | 0,5 | A validar com pYIN. |
-| Suavização | mediana 3–5 quadros | A validar. |
-| Duração mínima de nota | 60–80 ms | A validar. |
-| Tolerância de afinação | ±50 cents | Didática; configurável. |
-| Resolução de pitch (CREPE) | 10 cents | Se adotado. |
+| Taxa de análise | 22.050 Hz | Definida pelo chamador; o estimador não reamostra. |
+| `frame_length` | 2048 amostras | Implementado; validado contra `fmin_hz`. |
+| `hop_length` | 256 amostras | Implementado (~11,6 ms a 22,05 kHz). |
+| Faixa de F0 | 65–1000 Hz | Implementado; `fmax` deve ficar abaixo de Nyquist. |
+| Resolução de pitch | 0,1 semitom | Implementado (`resolution` do pYIN). |
+| Downmix | média dos canais | Implementado para entradas `(amostras, canais)`. |
+| Suavização | — | Não implementada. |
+| Duração mínima de nota | — | Não implementada (sem segmentação). |
+| Tolerância de afinação | ±50 cents | Usada apenas nas métricas/contratos. |
 
-> Todos os valores são **hipóteses iniciais**. O Marco 1 deve ajustá-los com base em
-> medições e registrar a configuração final.
+Validações de configuração:
+
+- `fmin_hz < fmax_hz`, ambos finitos e positivos.
+- `fmax_hz < sample_rate_hz / 2`.
+- `frame_length` deve conter pelo menos ~2,5 períodos da menor F0; a 96 kHz, 2048
+  amostras são insuficientes para 65 Hz e a chamada é rejeitada.
+- `hop_length ≤ frame_length` e `0 < resolution_semitones ≤ 1`.
+
+> Esses valores são o ponto de partida medido, não uma garantia de qualidade em vozes
+> reais. O dataset de referência (T1.15) ainda não foi avaliado.
 
 ## 10. Avaliação e métricas
 
@@ -334,8 +345,42 @@ Datasets candidatos: MIR-1K (vozes com acompanhamento), PTDB-TUG (voz e EGG),
 gravações próprias anotadas manualmente. A escolha deve considerar licença e adequação ao
 português brasileiro.
 
-**Nenhuma métrica foi medida ainda.** Os números só entram na documentação após
-execução reproduzível.
+### Métricas implementadas
+
+`backend/app/audio_engine/metrics.py` implementa métricas puras, independentes do
+estimador:
+
+| Função | Medida |
+| --- | --- |
+| `absolute_frequency_error_hz` | Erro absoluto em Hz. |
+| `cents_error` / `absolute_cents_error` | Desvio com sinal e valor absoluto em cents. |
+| `voiced_frame_rate` | Fração de frames com pitch. |
+| `mean_absolute_cents_error` | Média dos erros absolutos nos frames comparáveis. |
+| `octave_error_rate` | Fração de frames com erro de oitava, com tolerância configurável. |
+
+As métricas ignoram frames sem estimativa ou sem referência e rejeitam sequências
+incomparáveis, para não produzir números artificiais.
+
+### Medições em sinais sintéticos
+
+Medições exploratórias com senoides puras, 22.050 Hz, janela 2048 e hop 256:
+
+| Sinal | Resultado |
+| --- | --- |
+| 110, 220, 440 e 880 Hz | Mediana dentro de ~10 cents da referência; sem erro de oitava. |
+| Silêncio | Nenhum frame voiced. |
+| Ruído branco | Taxa de vozeamento baixa, sem pitch estável. |
+| Ruído leve + 220 Hz | F0 de 220 Hz preservada. |
+| 220 → 440 Hz em 0,5 s | Cada trecho rastreado na altura correta. |
+| 987,77 Hz | pYIN escolhe ~493,66 Hz: **erro de oitava** acima de ~950 Hz. |
+| Estéreo 2-D | Precisa de downmix explícito; a Librosa interpreta a matriz como sinal. |
+
+O erro de oitava em frequências altas é uma limitação conhecida do baseline e está
+registrado no ADR-009. Ele **não** foi mascarado por tolerância: os testes cobrem 110–880
+Hz e a faixa superior permanece documentada como risco.
+
+> Ainda não há medição em vozes reais nem em dataset anotado. Os números acima valem
+> apenas para os sinais sintéticos descritos.
 
 ## 11. Processamento em tempo real
 
@@ -359,13 +404,22 @@ real somente após medir a latência.
 - Reamostragem e mono reduzem custo sem perda relevante para pitch.
 - Modelos neurais só entram se os algoritmos clássicos não atenderem às metas.
 
-## 13. Fora do escopo desta fase
+## 13. Escopo implementado e pendências
 
-- Implementação de YIN, pYIN ou CREPE.
-- Segmentação e piano roll.
-- Correção de pitch e resíntese.
-- Separação de fontes.
-- Acompanhamento em tempo real.
+Implementado nesta etapa (Marco 1, parte inicial):
 
-O único código de áudio existente é a conversão pura frequência ↔ MIDI ↔ nota
-(`backend/app/audio_engine/notes.py`), com testes unitários.
+- Conversão pura frequência ↔ MIDI ↔ nota (`backend/app/audio_engine/notes.py`).
+- Contratos de domínio `PitchFrame`, `NoteEvent`, `AnalysisResult` e metadados
+  (`backend/app/audio_engine/contracts.py`), espelhados em Pydantic na borda.
+- Estimador de F0 com `librosa.pyin` (`backend/app/audio_engine/pitch.py`).
+- Métricas de avaliação (`backend/app/audio_engine/metrics.py`).
+- Testes com sinais sintéticos de 110, 220, 440 e 880 Hz, silêncio, ruído, estéreo e
+  trechos com frequências distintas.
+
+Ainda fora do escopo:
+
+- Segmentação de notas e geração de `NoteEvent` a partir do contorno.
+- Suavização temporal e correção de oitava.
+- Piano roll, correção de pitch e resíntese.
+- Separação de fontes e acompanhamento em tempo real.
+- Endpoint HTTP de análise.

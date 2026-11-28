@@ -2,7 +2,9 @@
 
 > Análise vocal e aprendizado musical: da gravação de voz ao piano roll.
 
-**Estado atual: fase 0 — fundação técnica.** O projeto está em estruturação inicial.
+**Estado atual: Marco 1 em andamento — contratos e estimativa de pitch.** O backend já
+estima F0 com pYIN e calcula métricas; segmentação de notas, piano roll e fluxo HTTP de
+análise ainda não existem.
 A interface, a API e os ambientes funcionam, mas **nenhuma análise de áudio foi
 implementada ainda**.
 
@@ -163,7 +165,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 | [06 — Roadmap](docs/06-roadmap.md) | Tarefas, critérios de conclusão e riscos. |
 | [07 — Modelo de dados](docs/07-modelo-de-dados.md) | Entidades propostas (não implementadas). |
 | [08 — Processamento de áudio](docs/08-processamento-de-audio.md) | F0, notas, oitavas, YIN/pYIN/CREPE e pipeline. |
-| [09 — Decisões arquiteturais](docs/09-decisoes-arquiteturais.md) | ADR-001 a ADR-008. |
+| [09 — Decisões arquiteturais](docs/09-decisoes-arquiteturais.md) | ADR-001 a ADR-009. |
 
 ## O que já existe
 
@@ -174,14 +176,19 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - CORS restrito às origens locais do frontend.
 - Contrato de erro padronizado.
 - Conversão pura frequência ↔ MIDI ↔ nota, com testes.
+- Contratos de domínio `PitchFrame`, `NoteEvent` e `AnalysisResult`, com schemas Pydantic
+  correspondentes.
+- Estimador de F0 com `librosa.pyin`, incluindo downmix de estéreo e frames sem pitch.
+- Métricas de erro em Hz/cents, taxa de vozeamento e erro de oitava.
+- Testes com sinais sintéticos (110–880 Hz, silêncio, ruído, estéreo e transições).
 - Testes automatizados do backend e validações do frontend.
 - Documentação técnica completa.
 
 ## O que ainda não existe
 
 - Captura de microfone, gravação e reprodução.
-- Importação e análise de arquivos de áudio.
-- Detecção de pitch, oitavas e segmentação de notas.
+- Importação de arquivos de áudio e endpoint de análise.
+- Segmentação de notas, suavização temporal e mitigação de erro de oitava.
 - Piano roll.
 - Exportação de áudio e MIDI.
 - Banco de dados, usuários e persistência.

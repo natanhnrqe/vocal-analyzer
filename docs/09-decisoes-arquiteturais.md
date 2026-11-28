@@ -303,3 +303,54 @@ workspace formal nesta fase.
 
 - Repositórios separados: mais isolamento, mais overhead de coordenação.
 - Monorepo com workspace completo agora: complexidade prematura.
+
+---
+
+## ADR-009 — pYIN como baseline e contratos de domínio próprios
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+O Marco 1 precisa de uma estimativa de F0 confiável o suficiente para validar contratos,
+métricas e o futuro pipeline. Ao mesmo tempo, a escolha do algoritmo não deve vazar para
+a API nem para a UI, e a avaliação precisa ser possível sem depender de um modelo neural.
+
+### Decisão
+
+1. Usar `librosa.pyin` como **baseline substituível**, encapsulado em
+   `audio_engine/pitch.py`.
+2. Manter os contratos de análise como dataclasses imutáveis no motor e converter para
+   Pydantic apenas na borda HTTP.
+3. Preservar frames sem pitch (`voiced=False`, `frequency_hz=None`) em vez de descartá-los
+   ou convertê-los em notas.
+4. Medir o comportamento real antes de fixar tolerâncias; não afrouxar testes para
+   esconder falhas.
+
+### Consequências
+
+**Positivas**
+
+- Trocar o estimador (YIN, CREPE, modelo próprio) não altera os contratos.
+- Testes rodam sem servidor, sem banco e sem GPU.
+- Métricas são reutilizáveis com qualquer estimador.
+
+**Negativas / riscos**
+
+- pYIN erra uma oitava acima de ~950 Hz nos testes sintéticos; a faixa 65–1000 Hz não é
+  segura em toda a extensão.
+- pYIN é mais lento que YIN puro e não foi avaliado em tempo real.
+- A confiança do pYIN não é probabilidade calibrada de acerto.
+
+### Alternativas consideradas
+
+- CREPE/PyTorch: melhor robustez esperada, mas adiciona modelo, GPU e peso ao backend.
+- YIN puro: mais simples, porém sem probabilidade de vozeamento nem suavização por HMM.
+- Implementar pitch do zero: custo alto e risco de erros sutis sem ganho nesta fase.
+
+### Próximos passos
+
+- Segmentação de notas e mitigação de oitava (T1.8/T1.9).
+- Avaliação em dataset anotado (T1.15) antes de prometer precisão ao usuário.
+- Reavaliar CREPE se o baseline não atingir as metas em vozes reais.

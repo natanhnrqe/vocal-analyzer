@@ -76,15 +76,36 @@ backend/app/
 ├── schemas/              # Modelos Pydantic de request/response
 ├── services/             # Casos de uso (orquestração)
 ├── audio_engine/         # DSP e teoria musical (sem HTTP)
+│   ├── contracts.py      # PitchFrame, NoteEvent, AnalysisResult (dataclasses)
+│   ├── metrics.py        # Erros em Hz/cents, vozeamento, erro de oitava
+│   ├── notes.py          # Frequência ↔ MIDI ↔ nome/cents
+│   └── pitch.py          # Estimador de F0 com librosa.pyin
 └── main.py               # Fábrica da aplicação
 ```
 
 Regras de dependência:
 
 - `api` → `services` → `audio_engine`.
-- `audio_engine` não importa `fastapi`, `api` nem `services`.
+- `audio_engine` não importa `fastapi`, `api`, `services` nem `pydantic`.
+- `schemas` converte dataclasses de domínio em modelos Pydantic via `from_domain`.
 - `schemas` não contém lógica de negócio.
 - `core` não importa rotas.
+
+### 4.1 Contratos de análise
+
+O motor usa dataclasses imutáveis (`frozen=True, slots=True`) e valida invariantes no
+construtor:
+
+| Tipo | Papel |
+| --- | --- |
+| `PitchFrame` | Estimativa de F0 em uma janela, com confiança e flag de vozeamento. |
+| `NoteEvent` | Nota segmentada, com MIDI, nome, oitava e cents derivados da frequência. |
+| `AnalysisResult` | Áudio, frames, notas, algoritmo/parâmetros e avisos. |
+
+Um frame sem pitch é representado por `voiced=False` e `frequency_hz=None`. Os schemas
+Pydantic (`app/schemas/analysis.py`) repetem as validações na borda e não são usados pelo
+motor. A segmentação de notas ainda não existe: `AnalysisResult.notes` permanece vazio e
+o resultado inclui um aviso explícito.
 
 ## 5. Comunicação frontend ↔ backend
 

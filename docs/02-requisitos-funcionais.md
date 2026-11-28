@@ -19,7 +19,9 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
 | Importante | Agrega valor relevante; pode entrar em uma segunda iteração do marco. |
 | Desejável | Evolução posterior, sem bloquear o marco. |
 
-> Todos os requisitos abaixo estão **Planejados**. A fase 0 entregou apenas infraestrutura.
+> A fase 0 entregou infraestrutura. No Marco 1, a estimativa de F0 (RF-05) e a conversão
+> para nota (RF-06) foram implementadas no motor; os demais requisitos continuam
+> planejados.
 
 ## Marco 1 — Analisador vocal
 
@@ -29,8 +31,8 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
 | RF-02 | Gravar a voz do usuário e reproduzir a gravação imediatamente após o término. | Essencial | Planejado |
 | RF-03 | Importar arquivos de áudio nos formatos WAV e MP3. | Essencial | Planejado |
 | RF-04 | Reproduzir arquivos importados com controles de play, pause, parada e posicionamento. | Essencial | Planejado |
-| RF-05 | Detectar a frequência fundamental (F0) do sinal vocal em quadros curtos. | Essencial | Planejado |
-| RF-06 | Converter frequências detectadas em notas musicais, incluindo nome, oitava e desvio em cents. | Essencial | Planejado |
+| RF-05 | Detectar a frequência fundamental (F0) do sinal vocal em quadros curtos. | Essencial | Em andamento |
+| RF-06 | Converter frequências detectadas em notas musicais, incluindo nome, oitava e desvio em cents. | Essencial | Implementado |
 | RF-07 | Identificar corretamente a oitava, mitigando confusões entre F0 e harmônicos. | Essencial | Planejado |
 | RF-08 | Segmentar as notas detectadas, determinando início, término e duração. | Essencial | Planejado |
 | RF-09 | Exibir as notas em um piano roll com eixo de tempo e eixo de altura. | Essencial | Planejado |

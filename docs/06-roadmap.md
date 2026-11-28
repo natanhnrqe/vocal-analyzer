@@ -64,6 +64,20 @@ roll, com oitava correta e exportação em MIDI.
 | T1.15 | Medir precisão, latência e taxa de erro de oitava em dataset de referência. | T1.9 |
 | T1.16 | Implementar pré-visualização durante a gravação (opcional). | T1.3, T1.9 |
 
+### Estado atual das tarefas de backend
+
+| Tarefa | Estado |
+| --- | --- |
+| T1.6 — estimador de F0 | **Concluída (parcial)**: pYIN implementado com testes sintéticos. Ainda sem avaliação em vozes reais. |
+| T1.7 — frequência → nota | **Concluída**: `notes.py` e `NoteEvent.from_frequency`. |
+| T1.8 — erro de oitava e métrica | **Parcial**: métricas implementadas; mitigação de oitava ainda não existe. |
+| T1.9 — segmentação de notas | **Pendente**: `NoteEvent` existe como contrato, mas não é gerado. |
+| T1.10 — endpoint de análise | **Pendente**: nenhum endpoint fictício foi criado. |
+
+Os contratos de domínio (`PitchFrame`, `NoteEvent`, `AnalysisResult`) e os schemas
+Pydantic já existem, mas o fluxo HTTP de análise só deve ser implementado junto com o
+armazenamento temporário e a segmentação.
+
 ### Dependências
 
 - Librosa/SciPy/NumPy instalados (já presentes).
