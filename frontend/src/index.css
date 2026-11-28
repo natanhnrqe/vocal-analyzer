@@ -1,0 +1,93 @@
+/* Tokens globais e reset. Estilos específicos ficam junto de cada componente. */
+
+:root {
+  --color-bg: #0d0b14;
+  --color-surface: #15121f;
+  --color-surface-raised: #1c1829;
+  --color-border: #2a2439;
+  --color-border-strong: #3a3150;
+  --color-text: #f2effa;
+  --color-text-muted: #a79fc0;
+  --color-text-subtle: #7a7194;
+  --color-accent: #b794ff;
+  --color-accent-strong: #8f5bff;
+  --color-accent-soft: rgba(143, 91, 255, 0.14);
+  --color-positive: #4ade9c;
+  --color-negative: #ff7a8a;
+  --color-neutral: #e0c46c;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+
+  --font-sans:
+    'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, 'SF Mono', monospace;
+
+  --shadow-soft: 0 18px 40px rgba(0, 0, 0, 0.35);
+
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  line-height: 1.55;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100svh;
+  background:
+    radial-gradient(1100px 600px at 15% -10%, rgba(143, 91, 255, 0.18), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(74, 222, 156, 0.08), transparent 55%),
+    var(--color-bg);
+  background-attachment: fixed;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--color-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+button {
+  font: inherit;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,371 @@
+# 08 — Processamento de áudio
+
+Este documento explica os fundamentos que orientam o motor de análise. Ele não descreve
+uma implementação concluída: o Marco 1 é responsável por transformar estas decisões em
+código e por validar as metas com medições.
+
+## 1. Fundamentos
+
+### 1.1 O que é frequência fundamental (F0)
+
+Uma nota cantada é produzida pela vibração das pregas vocais. Essa vibração se repete a
+uma taxa — a **frequência fundamental (F0)**, medida em hertz (Hz). F0 é a taxa de
+repetição do ciclo glotal e corresponde à altura percebida da voz.
+
+Uma voz de 220 Hz tem F0 de 220 Hz e soa como A3. A mesma voz pode produzir 440 Hz (A4),
+o dobro da frequência, uma oitava acima.
+
+F0 **não** é a frequência mais forte do espectro. Em vozes e instrumentos, a energia pode
+estar concentrada em harmônicos, e não na fundamental. Confundir um harmônico com a
+fundamental é a origem clássica dos erros de oitava.
+
+### 1.2 Harmônicos e série harmônica
+
+Um sinal periódico pode ser decomposto em uma soma de senoides cujas frequências são
+múltiplos inteiros da F0:
+
+```
+f_n = n × F0,  n = 1, 2, 3, ...
+```
+
+Para F0 = 220 Hz: 220, 440, 660, 880, 1100... O primeiro harmônico (n = 1) é a própria
+fundamental. O segundo (n = 2) está uma oitava acima; o terceiro, uma quinta acima da
+oitava; e assim por diante.
+
+Consequências práticas:
+
+- O espectro de uma voz contém energia em várias alturas simultâneas.
+- Um estimador ingênuo pode escolher 440 Hz quando a voz canta 220 Hz.
+- Filtros e janelas alteram a energia relativa entre fundamental e harmônicos.
+
+### 1.3 Pitch não é frequência
+
+**Pitch** é a percepção humana de altura. F0 é uma medida física correlata, mas a relação
+não é perfeitamente linear: intensidade, timbre e contexto musical influenciam a
+percepção. Para este projeto, tratamos pitch como F0 medida e convertida para a escala
+musical, reconhecendo essa aproximação.
+
+### 1.4 Espectro, formantes e timbre
+
+Além dos harmônicos, a voz tem **formantes** — picos de ressonância do trato vocal que
+definem vogais e timbre. Formantes não são harmônicos e não devem ser interpretados como
+notas. Um estimador de pitch precisa ignorar a estrutura de formantes e rastrear a
+periodicidade do sinal.
+
+## 2. De frequência para nota musical
+
+### 2.1 Afinação temperada
+
+O sistema usa a afinação temperada de 12 semitons por oitava, com A4 = 440 Hz. A
+conversão para MIDI contínuo é:
+
+```
+midi = 69 + 12 × log2(f / 440)
+```
+
+E o caminho inverso:
+
+```
+f = 440 × 2^((midi − 69) / 12)
+```
+
+O valor MIDI pode ser fracionário. A parte inteira identifica a nota; a fracionária indica
+o desvio.
+
+### 2.2 Nome, oitava e cents
+
+Para um MIDI contínuo `m`:
+
+```
+nota_inteira = round(m)
+desvio_cents = (m − nota_inteira) × 100
+nome = NOMES[nota_inteira mod 12]
+oitava = floor(nota_inteira / 12) − 1
+```
+
+Exemplos:
+
+| Frequência | MIDI | Nota | Oitava | Cents |
+| --- | --- | --- | --- | --- |
+| 261,63 Hz | 60,00 | C | 4 | 0 |
+| 440,00 Hz | 69,00 | A | 4 | 0 |
+| 441,20 Hz | 69,05 | A | 4 | +4,7 |
+| 880,00 Hz | 81,00 | A | 5 | 0 |
+
+A convenção `MIDI 60 = C4` (dó central) é a usada pelo projeto e pela implementação em
+`backend/app/audio_engine/notes.py`.
+
+### 2.3 Por que cents
+
+Comparar frequências em Hz é enganoso: 10 Hz de erro em 100 Hz é quase dois semitons;
+10 Hz em 1000 Hz é menos de um sexto de semitom. Cents normalizam a diferença:
+
+```
+cents = 1200 × log2(f_medida / f_referencia)
+```
+
+Uma tolerância de ±50 cents corresponde a meio semitom — o limite típico entre "afinado"
+e "desafinado" para fins didáticos. O valor final do treinador será configurável e
+validado.
+
+## 3. Identificação de oitava e erros de oitava
+
+### 3.1 Como o erro acontece
+
+| Causa | Efeito |
+| --- | --- |
+| Fundamental fraca | O estimador escolhe o 2º harmônico (uma oitava acima). |
+| Sinal com subharmônico/período dobrado | O estimador escolhe metade da F0 (uma oitava abaixo). |
+| Janela curta demais | Resolução insuficiente em frequências graves. |
+| Ruído ou crepitação | Picos espúrios de periodicidade. |
+| Transição entre notas | F0 ambígua entre duas alturas. |
+| Voz muito aguda | Faixa de busca limitada força a escolha errada. |
+
+Um erro de oitava é particularmente grave no produto: o usuário vê a nota "certa" na
+oitava errada e recebe feedback incorreto.
+
+### 3.2 Estratégias de mitigação
+
+1. **Faixa de F0 adequada ao perfil vocal.** Padrão inicial de 65 Hz (C2) a 1000 Hz (B5),
+   configurável. Faixas muito largas aumentam a ambiguidade.
+2. **Múltiplos candidatos, não um único pico.** YIN e pYIN produzem candidatos com
+   probabilidade; escolher apenas o máximo é frágil.
+3. **Suporte harmônico.** Verificar se o candidato tem energia consistente em 2f, 3f e
+   4f. A fundamental verdadeira costuma explicar melhor o espectro inteiro.
+4. **Consistência temporal.** Aplicar filtro de mediana e/ou modelo de estados (HMM) para
+   evitar saltos de oitava isolados.
+5. **Comparação entre estimadores.** Em avaliação, comparar YIN, pYIN e CREPE; usar
+   consenso ou um estimador como validador do outro.
+6. **Pós-processamento musical.** Detectar saltos de exatamente ±12 semitons entre
+   quadros vizinhos e tratar como suspeita, não como mudança real, a menos que sustentada.
+7. **Métrica explícita.** Medir a taxa de erro de oitava separadamente da acurácia geral.
+
+> Nenhuma dessas estratégias está implementada ainda. Elas formam o plano de trabalho do
+> Marco 1 e devem ser validadas com dados, não assumidas como corretas.
+
+## 4. Detecção de pitch
+
+### 4.1 Enquadramento do sinal
+
+O áudio é dividido em quadros curtos (frames) com sobreposição:
+
+- **frame_length:** número de amostras por quadro.
+- **hop_length:** deslocamento entre quadros consecutivos.
+- **janela:** função aplicada ao quadro (Hann, por exemplo) para reduzir vazamento
+  espectral.
+
+Quadros muito curtos não resolvem frequências graves; quadros muito longos borram
+transições. Os valores iniciais propostos estão na seção 9 e precisam de validação.
+
+### 4.2 YIN
+
+Algoritmo baseado na função de diferença normalizada acumulada. Estima o período do
+sinal e escolhe o primeiro vale confiável.
+
+- **Vantagens:** rápido, determinístico, bom em sinais limpos, sem treinamento.
+- **Limitações:** sensível a ruído; propenso a erros de oitava; não fornece probabilidade
+  calibrada de voz/não voz.
+
+### 4.3 pYIN
+
+Extensão probabilística do YIN. Gera múltiplos candidatos por quadro e usa um modelo
+oculto de Markov (HMM) para escolher o contorno mais provável, produzindo também
+`voiced_probability`.
+
+- **Vantagens:** contorno mais estável, indicação de voz, menos saltos isolados.
+- **Limitações:** mais lento que YIN; ainda pode errar oitava; parâmetros sensíveis.
+
+No ecossistema Python, `librosa.pyin` retorna `f0`, `voiced_flag` e `voiced_prob`.
+
+### 4.4 CREPE
+
+Rede neural convolucional que opera diretamente em quadros de áudio e prevê pitch em
+bins de 10 cents, com confiança associada.
+
+- **Vantagens:** robusto em vozes e ruído; boa resolução; confiança útil.
+- **Limitações:** exige PyTorch e modelo; custo computacional maior; pode falhar em
+  extremos de frequência; requer reamostragem para 16 kHz.
+
+### 4.5 Comparação
+
+| Critério | YIN | pYIN | CREPE |
+| --- | --- | --- | --- |
+| Tipo | Determinístico | Probabilístico (HMM) | Neural |
+| Dependência | NumPy/SciPy | Librosa | PyTorch + modelo |
+| Custo | Baixo | Médio | Alto |
+| Saída de voz/não voz | Limitada | Sim | Confiança |
+| Robustez a ruído | Média | Média | Alta |
+| Erros de oitava | Frequentes | Menos frequentes | Possíveis |
+| Interpretabilidade | Alta | Média | Baixa |
+| Uso previsto | Baseline e comparação | **Padrão inicial** | Alternativa futura |
+
+**Decisão inicial proposta:** usar pYIN como padrão no Marco 1, manter YIN como baseline
+de comparação e avaliar CREPE somente se as métricas não atingirem a meta.
+
+## 5. Limitações em vozes humanas
+
+| Fenômeno | Impacto na análise | Estratégia |
+| --- | --- | --- |
+| **Vibrato** | F0 oscila alguns semitons; uma nota pode virar várias. | Suavizar o contorno e agrupar quadros estáveis; não confundir com mudança de nota. |
+| **Transições (portamento/glissando)** | F0 passa por frequências intermediárias. | Detectar estabilidade antes de criar uma nota; tratar transição como fronteira. |
+| **Consoantes** | Ruído aperiódico (s, f, ch) sem F0 clara. | VAD e limiar de confiança; ignorar trechos não voiced. |
+| **Oclusivas** | Silêncio breve entre sílabas. | Duração mínima e histerese para não partir notas. |
+| **Jitter/shimmer** | Variação ciclo a ciclo de frequência/amplitude. | Média em janelas maiores; filtros de mediana. |
+| **Voz sussurrada** | Sem periodicidade clara. | Não prometer detecção; informar ausência de pitch. |
+| **Dinâmica** | Notas fracas com baixa relação sinal/ruído. | Normalização e limiar adaptativo. |
+| **Ressonância/formantes** | Picos que não são harmônicos. | Modelos de periodicidade, não apenas picos espectrais. |
+| **Oitava vocal** | Vozes masculinas e femininas em faixas distintas. | Faixa configurável e presets. |
+| **Gravidade** | F0 baixa exige janelas longas. | Ajustar `frame_length` para vozes graves. |
+
+## 6. Segmentação de notas
+
+Detectar F0 quadro a quadro não produz notas: produz um contorno. A segmentação agrupa
+quadros em eventos musicais.
+
+Etapas propostas:
+
+1. **Filtro de voz/não voz** — descartar quadros com baixa confiança.
+2. **Suavização** — mediana de 3 a 5 quadros para remover outliers.
+3. **Quantização** — arredondar para a nota temperada mais próxima, preservando o desvio
+   em cents para exibição.
+4. **Histerese** — exigir que a nova nota persista por alguns quadros antes de trocar;
+   evita oscilação entre semitons vizinhos.
+5. **Duração mínima** — descartar eventos abaixo de um limiar (proposta: 60–80 ms, a
+   validar).
+6. **Fusão** — unir eventos da mesma nota separados por lacunas curtas.
+7. **Divisão** — separar eventos longos quando há mudança clara e sustentada de altura.
+8. **Confiança** — agregar a confiança dos quadros em um valor por nota.
+
+Parâmetros de segmentação devem ser registrados junto à análise para permitir
+reprodução do resultado.
+
+## 7. Representação de uma nota musical
+
+Proposta de contrato (a ser implementado em `types` no frontend e `schemas` no backend):
+
+```json
+{
+  "id": "note_0001",
+  "midi": 69,
+  "name": "A",
+  "octave": 4,
+  "frequencyHz": 441.2,
+  "cents": 4.7,
+  "startSeconds": 1.234,
+  "endSeconds": 2.01,
+  "durationSeconds": 0.776,
+  "confidence": 0.93
+}
+```
+
+| Campo | Significado |
+| --- | --- |
+| `midi` | Nota temperada mais próxima (0–127). |
+| `name` / `octave` | Nome científico derivado do MIDI. |
+| `frequencyHz` | Frequência média observada na nota. |
+| `cents` | Desvio médio em relação à nota temperada (−50 a +50). |
+| `startSeconds` / `endSeconds` | Posição no áudio original. |
+| `durationSeconds` | Duração derivada. |
+| `confidence` | Confiança agregada (0–1). |
+
+Invariantes: `0 ≤ midi ≤ 127`, `endSeconds > startSeconds`, `durationSeconds > 0`.
+
+## 8. Áudio e MIDI
+
+| Aspecto | Áudio | MIDI |
+| --- | --- | --- |
+| Conteúdo | Forma de onda (amostras). | Eventos (nota, tempo, intensidade). |
+| Tamanho | Grande. | Pequeno. |
+| Timbre | Preservado. | Não contém timbre. |
+| Edição de pitch | Requer DSP. | Trivial (mudar o número da nota). |
+| Uso no produto | Reprodução e análise. | Transcrição e exportação. |
+
+O piano roll exibe o resultado da análise, que é conceitualmente MIDI. O áudio original
+permanece separado. Exportar MIDI **não** exporta a voz: exporta a transcrição.
+
+## 9. Pipeline proposto
+
+```mermaid
+flowchart TD
+    A["Áudio de entrada<br/>WAV/MP3 ou gravação"] --> B["Decodificação"]
+    B --> C["Conversão para mono<br/>e reamostragem"]
+    C --> D["Pré-processamento<br/>remove DC, normaliza, filtra"]
+    D --> E["Enquadramento<br/>frame + hop"]
+    E --> F["Estimação de F0<br/>pYIN (padrão) / YIN / CREPE"]
+    F --> G["Filtro de voz<br/>confiança e faixa"]
+    G --> H["Suavização temporal<br/>mediana / HMM"]
+    H --> I["Correção de oitava<br/>suporte harmônico + consistência"]
+    I --> J["Segmentação de notas<br/>histerese + duração mínima"]
+    J --> K["Descrição musical<br/>MIDI, nome, oitava, cents"]
+    K --> L["Resultado estruturado<br/>+ exportação MIDI"]
+```
+
+### Parâmetros iniciais propostos
+
+| Parâmetro | Valor inicial | Observação |
+| --- | --- | --- |
+| Taxa de análise | 22.050 Hz | Suficiente para voz; reduz custo. |
+| `frame_length` | 2048 amostras | ~93 ms a 22,05 kHz. |
+| `hop_length` | 256 amostras | ~11,6 ms entre quadros. |
+| Faixa de F0 | 65–1000 Hz | Configurável por perfil vocal. |
+| Limiar de voz | 0,5 | A validar com pYIN. |
+| Suavização | mediana 3–5 quadros | A validar. |
+| Duração mínima de nota | 60–80 ms | A validar. |
+| Tolerância de afinação | ±50 cents | Didática; configurável. |
+| Resolução de pitch (CREPE) | 10 cents | Se adotado. |
+
+> Todos os valores são **hipóteses iniciais**. O Marco 1 deve ajustá-los com base em
+> medições e registrar a configuração final.
+
+## 10. Avaliação e métricas
+
+| Métrica | O que mede | Como calcular |
+| --- | --- | --- |
+| Acurácia bruta (RPA) | % de quadros com pitch dentro de uma tolerância. | Comparar com anotação de referência. |
+| Acurácia de contorno (RCA) | Acurácia considerando voz/não voz. | Incluir quadros não voiced. |
+| Erro médio em cents | Desvio sistemático. | Média de |cents| nos quadros corretos. |
+| Taxa de erro de oitava | % de quadros com erro de ±12 semitons. | Contar saltos de oitava. |
+| Precisão/recall de notas | Qualidade da segmentação. | Comparar eventos com anotação. |
+| F1 de notas | Equilíbrio entre precisão e recall. | Com tolerância de onset/duração. |
+| Latência | Tempo até o resultado. | Medir por duração de áudio. |
+| Estabilidade | Saltos imotivados entre quadros. | Contar mudanças de oitava por segundo. |
+
+Datasets candidatos: MIR-1K (vozes com acompanhamento), PTDB-TUG (voz e EGG),
+gravações próprias anotadas manualmente. A escolha deve considerar licença e adequação ao
+português brasileiro.
+
+**Nenhuma métrica foi medida ainda.** Os números só entram na documentação após
+execução reproduzível.
+
+## 11. Processamento em tempo real
+
+Requisitos e restrições:
+
+- `AudioWorklet` roda na thread de áudio; não deve fazer processamento pesado.
+- Buffers pequenos (128 amostras) reduzem latência, mas aumentam a frequência de
+  chamadas.
+- A estimação de F0 pode rodar em um `Worker` a partir de buffers copiados.
+- O desenho do piano roll deve usar `requestAnimationFrame` e atualizar apenas a
+  viewport visível.
+- Latência total = captura + processamento + renderização. Cada parcela deve ser medida.
+
+A primeira versão pode ser offline (analisar após parar a gravação) e evoluir para tempo
+real somente após medir a latência.
+
+## 12. Privacidade e custo
+
+- Análise local evita enviar voz a servidores.
+- Se o servidor for usado, enviar apenas o arquivo fechado, com retenção definida.
+- Reamostragem e mono reduzem custo sem perda relevante para pitch.
+- Modelos neurais só entram se os algoritmos clássicos não atenderem às metas.
+
+## 13. Fora do escopo desta fase
+
+- Implementação de YIN, pYIN ou CREPE.
+- Segmentação e piano roll.
+- Correção de pitch e resíntese.
+- Separação de fontes.
+- Acompanhamento em tempo real.
+
+O único código de áudio existente é a conversão pura frequência ↔ MIDI ↔ nota
+(`backend/app/audio_engine/notes.py`), com testes unitários.

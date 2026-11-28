@@ -1,0 +1,72 @@
+# Vocal Analyzer — Frontend
+
+Interface web do Vocal Analyzer, construída com React 19, TypeScript e Vite.
+
+## Requisitos
+
+- Node.js 22.12 ou superior (testado com 24.14).
+- pnpm 12.6 (fixado em `packageManager`).
+
+## Instalação
+
+```bash
+pnpm install
+```
+
+## Execução
+
+```bash
+pnpm dev
+```
+
+O dev server roda em <http://localhost:5173> com porta fixa. O backend deve estar em
+<http://localhost:8000> para que a página inicial exiba "API online".
+
+## Scripts
+
+| Script              | Função                                     |
+| ------------------- | ------------------------------------------ |
+| `pnpm dev`          | Dev server com HMR.                        |
+| `pnpm build`        | Typecheck + build de produção em `dist/`.  |
+| `pnpm preview`      | Servir o build em <http://localhost:4173>. |
+| `pnpm lint`         | Lint com oxlint.                           |
+| `pnpm lint:fix`     | Lint com correções automáticas.            |
+| `pnpm typecheck`    | Verificação de tipos com TypeScript.       |
+| `pnpm format`       | Formatação com Prettier.                   |
+| `pnpm format:check` | Verifica formatação sem alterar.           |
+
+## Configuração
+
+| Variável            | Padrão                  | Descrição        |
+| ------------------- | ----------------------- | ---------------- |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | URL base da API. |
+
+Copie `.env.example` para `.env.local` se precisar alterar a URL.
+
+## Organização
+
+```
+src/
+├── components/   # StatusBadge, FeatureCard e futuros componentes visuais
+├── features/     # home/ e futuras fatias verticais
+├── audio/        # Web Audio API e AudioWorklet (Marco 1)
+├── services/     # services/api/client.ts, health.ts
+├── hooks/        # useBackendHealth e futuros hooks
+├── types/        # Contratos da API e ambiente
+└── utils/        # getApiBaseUrl e funções puras
+```
+
+Regras:
+
+- Componentes não implementam DSP nem chamam `fetch` diretamente.
+- Toda chamada HTTP passa por `services/api/client.ts`.
+- A camada `audio/` não importa React.
+- O piano roll será implementado em Canvas 2D, sem biblioteca gráfica pesada.
+
+## Qualidade
+
+- **Lint:** oxlint, com regras de React, TypeScript e hooks.
+- **Formatação:** Prettier (sem ponto e vírgula, aspas simples, largura 100).
+- **Tipos:** TypeScript em modo `bundler`, com `noUnusedLocals` e `noUnusedParameters`.
+
+Consulte [../docs/04-arquitetura.md](../docs/04-arquitetura.md) para os fluxos completos.

@@ -1,0 +1,49 @@
+# Python
+
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node / pnpm
+
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# Variáveis de ambiente
+# Os arquivos .env.example são versionados de propósito.
+
+.env
+.env.*
+!.env.example
+
+# Logs
+
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Sistema operacional
+
+.DS_Store
+Thumbs.db
+
+# Editores
+
+.idea/
+.vscode/
+
+# Build do desktop (futuro)
+
+desktop/src-tauri/target/

@@ -1,0 +1,305 @@
+# 09 — Decisões arquiteturais (ADR)
+
+Formato: contexto, decisão e consequências. Decisões aceitas só devem ser alteradas por
+um novo ADR que a substitua explicitamente.
+
+---
+
+## ADR-001 — React + TypeScript no frontend
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+A interface precisa de visualizações interativas (piano roll em Canvas), captura de áudio
+e comunicação com uma API. O projeto deve evoluir por anos e ser mantido por mais de uma
+pessoa.
+
+### Decisão
+
+Usar **React 19 + TypeScript + Vite**, com CSS puro e Canvas 2D para visualizações.
+
+### Consequências
+
+**Positivas**
+
+- TypeScript torna explícitos contratos de notas, análises e respostas HTTP.
+- React tem ecossistema amplo e integração estável com Canvas e Web Audio.
+- Vite mantém o ciclo de desenvolvimento rápido e o build simples.
+- Sem framework de UI pesado, o custo de dependências permanece baixo.
+
+**Negativas**
+
+- React não impõe arquitetura; a disciplina de pastas precisa ser mantida.
+- Canvas exige gerenciamento manual de desenho e acessibilidade.
+- TypeScript adiciona uma etapa de compilação.
+
+### Alternativas consideradas
+
+- Vue/Svelte: viáveis, mas com ecossistema menor para o perfil da equipe.
+- Next.js: SSR e roteamento não são necessários para um app local-first.
+- Bibliotecas de piano roll: poucas, pesadas e pouco flexíveis para o domínio.
+
+---
+
+## ADR-002 — Python + FastAPI no backend
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+O produto depende de análise musical e DSP, áreas em que o ecossistema Python é mais
+maduro (Librosa, SciPy, CREPE, Demucs). A API precisa ser tipada, documentada e testável.
+
+### Decisão
+
+Usar **Python 3.12 + FastAPI + Pydantic**, com Uvicorn como servidor ASGI e uv como
+gerenciador de dependências.
+
+### Consequências
+
+**Positivas**
+
+- Acesso direto às bibliotecas de áudio e futuros modelos de IA.
+- OpenAPI e validação automáticos.
+- Testes rápidos com `TestClient` e pytest.
+- Python 3.12 tem boa compatibilidade com Librosa/Numba.
+
+**Negativas**
+
+- Processamento pesado exige cuidado com o event loop.
+- O deploy precisa de um runtime Python separado do frontend.
+- Bibliotecas nativas podem complicar instalações em alguns sistemas.
+
+### Alternativas consideradas
+
+- Node.js: integração com Web Audio, mas ecossistema de DSP/IA inferior.
+- Rust: desempenho excelente, porém custo de desenvolvimento e ecossistema de análise
+  menores para esta fase.
+- Flask: mais simples, mas sem validação/OpenAPI integrados.
+
+---
+
+## ADR-003 — Separar o motor de áudio da interface
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+Detecção de pitch, segmentação e correção vocal são algoritmos complexos, com
+parâmetros e testes próprios. Misturá-los com componentes React ou rotas HTTP tornaria o
+código difícil de testar e reutilizar.
+
+### Decisão
+
+Manter o motor de áudio em um pacote isolado (`backend/app/audio_engine`) sem dependência
+de FastAPI, e uma camada de áudio no frontend (`frontend/src/audio`) sem dependência de
+React.
+
+### Consequências
+
+**Positivas**
+
+- Algoritmos testáveis sem servidor ou navegador.
+- Possibilidade de reutilizar o motor em CLI, processamento em lote ou desktop.
+- Fronteiras claras entre DSP, API e UI.
+
+**Negativas**
+
+- Necessidade de definir contratos de dados entre camadas.
+- Pode haver duplicação de utilitários simples entre TypeScript e Python (ex.: conversão
+  de nota), aceitável para manter as camadas independentes.
+
+### Alternativas consideradas
+
+- Tudo no frontend: limitaria o uso de Librosa/CREPE.
+- Tudo no backend: impediria feedback local e aumentaria a latência.
+- Monólito sem fronteiras: mais rápido no início, insustentável a médio prazo.
+
+---
+
+## ADR-004 — Web First, Desktop Ready
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+O produto deve funcionar na web, mas há valor em oferecer uma versão desktop (acesso a
+arquivos, microfone, distribuição). O empacotamento desktop não é necessário para
+validar o produto.
+
+### Decisão
+
+Desenvolver primeiro como aplicação web, mantendo a interface reutilizável e preparada
+para **Tauri** no futuro. Nenhuma funcionalidade desktop será implementada agora.
+
+### Consequências
+
+**Positivas**
+
+- Entrega mais rápida e sem custo de distribuição inicial.
+- A mesma interface poderá ser embarcada no desktop.
+- Desenvolvimento e testes mais simples.
+
+**Negativas**
+
+- Algumas APIs de navegador precisam de abstração para não virarem dependência oculta.
+- O acesso a arquivos e microfone pode exigir adaptações no empacotamento.
+- Tauri ainda não foi validado no projeto.
+
+### Alternativas consideradas
+
+- Electron: mais pesado e com maior consumo de memória.
+- Desktop primeiro: atrasaria a validação do produto e o feedback de usuários.
+- PWA: útil, mas não substitui acesso nativo a arquivos e distribuição desktop.
+
+---
+
+## ADR-005 — Processamento local para áudio ao vivo
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+Enviar amostras de áudio continuamente ao servidor aumentaria latência, custo e exposição
+de dados sensíveis. O navegador já oferece captura e processamento de áudio em tempo real.
+
+### Decisão
+
+Manter captura, reprodução e pré-processamento no cliente. O servidor recebe áudio apenas
+quando uma análise mais pesada for solicitada, preferencialmente como arquivo fechado.
+
+### Consequências
+
+**Positivas**
+
+- Menor latência e menor consumo de banda.
+- Privacidade: a voz não sai do dispositivo sem ação explícita.
+- Backend mais simples e escalável.
+
+**Negativas**
+
+- O navegador precisa executar DSP em tempo real.
+- Comportamento varia entre navegadores e dispositivos.
+- Análises pesadas continuam dependendo do servidor.
+
+### Alternativas consideradas
+
+- Streaming contínuo para o backend: latência e custo altos.
+- Processamento totalmente local: limitaria o uso de Librosa/CREPE/Demucs.
+- Híbrido sem critério: geraria complexidade e decisões inconsistentes.
+
+---
+
+## ADR-006 — PostgreSQL somente quando a persistência for necessária
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+A fase atual não precisa salvar projetos, usuários ou catálogo. Introduzir banco agora
+adicionaria infraestrutura, migrações e complexidade sem benefício imediato.
+
+### Decisão
+
+Adiar a implementação de banco. Quando a persistência for necessária, adotar
+**PostgreSQL** com SQLAlchemy e Alembic. Nenhum banco é dependência obrigatória do
+protótipo.
+
+### Consequências
+
+**Positivas**
+
+- Ambiente inicial leve e fácil de executar.
+- O modelo de dados pode ser validado antes de virar schema.
+- Evita decisões prematuras sobre entidades e relacionamentos.
+
+**Negativas**
+
+- Projetos não sobrevivem ao reinício do processo.
+- Funcionalidades de catálogo e usuários ficam bloqueadas até a decisão.
+- A primeira migração exigirá trabalho de modelagem e testes.
+
+### Alternativas consideradas
+
+- SQLite desde o início: simples, mas pode criar divergências com produção.
+- MongoDB: menos adequado a relações e consultas musicais estruturadas.
+- PostgreSQL agora: infraestrutura desnecessária para a fase 0.
+
+---
+
+## ADR-007 — pnpm como gerenciador de pacotes
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+O projeto precisa de instalações reproduzíveis, lockfile estável e bom desempenho em
+desenvolvimento e CI.
+
+### Decisão
+
+Usar **pnpm**, com a versão fixada no campo `packageManager` do `package.json`.
+
+### Consequências
+
+**Positivas**
+
+- Instalação rápida e uso eficiente de disco.
+- Lockfile determinístico.
+- Facilita um futuro workspace de monorepo.
+
+**Negativas**
+
+- Exige pnpm instalado no ambiente (ou Corepack).
+- Alguns scripts que assumem npm podem precisar de ajuste.
+
+### Alternativas consideradas
+
+- npm: onipresente, porém mais lento e com árvore de dependências maior.
+- Yarn: viável, mas sem vantagem clara para este projeto.
+- Bun: promissor, mas menos maduro para todas as ferramentas usadas.
+
+---
+
+## ADR-008 — Monorepositório com frontend, backend e desktop
+
+**Status:** Aceita
+**Data:** 2026-11-28
+
+### Contexto
+
+Frontend, backend e futuro empacotamento desktop evoluem juntos e compartilham
+documentação e contratos. Repositórios separados aumentariam a coordenação em uma equipe
+pequena.
+
+### Decisão
+
+Adotar um **monorepositório** com `frontend/`, `backend/`, `desktop/` e `docs/`, sem
+workspace formal nesta fase.
+
+### Consequências
+
+**Positivas**
+
+- Uma única revisão para mudanças que atravessam camadas.
+- Documentação e contratos versionados juntos.
+- Onboarding simplificado.
+
+**Negativas**
+
+- O CI precisará detectar quais partes mudaram.
+- Ferramentas com configurações diferentes convivem no mesmo repositório.
+- Um workspace formal pode ser necessário se surgirem pacotes compartilhados.
+
+### Alternativas consideradas
+
+- Repositórios separados: mais isolamento, mais overhead de coordenação.
+- Monorepo com workspace completo agora: complexidade prematura.

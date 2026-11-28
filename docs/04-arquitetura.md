@@ -1,0 +1,297 @@
+# 04 — Arquitetura
+
+## 1. Visão geral
+
+O Vocal Analyzer adota o conceito **Web First, Desktop Ready**: a aplicação nasce como
+web app e deve poder ser empacotada como desktop (Tauri) sem reescrita da interface.
+
+A arquitetura separa quatro responsabilidades:
+
+1. **Interface (React/TypeScript)** — apresentação, interação e visualização musical.
+2. **Camada de áudio do navegador** — captura, reprodução, decodificação e processamento
+   em tempo real.
+3. **API (FastAPI)** — contratos HTTP, validação, orquestração e análises pesadas.
+4. **Motor de áudio (Python)** — DSP e teoria musical, independente de HTTP e de UI.
+
+```mermaid
+flowchart LR
+    subgraph Cliente["Cliente (navegador ou Tauri)"]
+        UI["React + TypeScript"]
+        AUDIO["Camada de áudio<br/>Web Audio API + AudioWorklet"]
+        UI <--> AUDIO
+    end
+
+    subgraph Servidor["Servidor"]
+        API["FastAPI"]
+        SVC["Serviços de aplicação"]
+        ENGINE["Motor de áudio (Python)<br/>Librosa / NumPy / SciPy"]
+        API --> SVC --> ENGINE
+    end
+
+    UI -- "HTTP/JSON<br/>análises, metadados" --> API
+    AUDIO -. "áudio ao vivo:<br/>permanece local" .-> AUDIO
+```
+
+## 2. Princípios arquiteturais
+
+| Princípio | Aplicação prática |
+| --- | --- |
+| Separação de responsabilidades | Componentes React não fazem DSP; rotas não contêm algoritmos. |
+| Baixo acoplamento | Frontend conhece apenas contratos HTTP; motor de áudio não importa FastAPI. |
+| Alta coesão | Cada pacote do backend tem uma responsabilidade nomeada. |
+| Local-first | Captura e pré-processamento no cliente; servidor só recebe o necessário. |
+| Evolução incremental | Sem banco, sem IA e sem desktop na fase 0. |
+| Contratos explícitos | Schemas Pydantic e tipos TypeScript espelhados. |
+
+## 3. Camadas do frontend
+
+```
+frontend/src/
+├── components/   # Componentes visuais genéricos e reutilizáveis
+├── features/     # Fatias verticais por funcionalidade (home, análise, treinador...)
+├── audio/        # Web Audio API, AudioWorklet, gravação e reprodução (Marco 1)
+├── services/     # Clientes HTTP e integrações externas
+├── hooks/        # Estado reutilizável e efeitos colaterais
+├── types/        # Contratos e tipos compartilhados
+└── utils/        # Funções puras e leitura de ambiente
+```
+
+Regras de dependência:
+
+- `features/` pode importar `components/`, `hooks/`, `services/`, `types/` e `utils/`.
+- `components/` não importa `features/`.
+- `audio/` não importa React.
+- `services/` não importa componentes nem hooks.
+- Nenhum componente visual implementa algoritmo de pitch.
+
+## 4. Camadas do backend
+
+```
+backend/app/
+├── api/
+│   ├── dependencies.py   # Dependências de rota (settings por instância)
+│   ├── router.py         # Agregador de routers
+│   └── routes/           # Endpoints por domínio
+├── core/                 # Settings, contrato de erros, infraestrutura
+├── schemas/              # Modelos Pydantic de request/response
+├── services/             # Casos de uso (orquestração)
+├── audio_engine/         # DSP e teoria musical (sem HTTP)
+└── main.py               # Fábrica da aplicação
+```
+
+Regras de dependência:
+
+- `api` → `services` → `audio_engine`.
+- `audio_engine` não importa `fastapi`, `api` nem `services`.
+- `schemas` não contém lógica de negócio.
+- `core` não importa rotas.
+
+## 5. Comunicação frontend ↔ backend
+
+### 5.1 Endereços locais
+
+| Serviço | URL padrão |
+| --- | --- |
+| Frontend (dev) | `http://localhost:5173` |
+| Frontend (preview) | `http://localhost:4173` |
+| Backend | `http://localhost:8000` |
+| Swagger UI | `http://localhost:8000/docs` |
+
+O frontend lê `VITE_API_BASE_URL` (padrão `http://localhost:8000`). O backend lê
+`VA_CORS_ORIGINS` (padrão `http://localhost:5173` e `http://127.0.0.1:5173`).
+
+### 5.2 Organização no frontend
+
+```
+src/services/api/
+├── client.ts   # fetch + timeout + tradução de erros
+├── health.ts   # GET /health
+└── index.ts    # superfície pública do módulo
+```
+
+Toda chamada passa por `apiRequest`, que:
+
+- aplica a base URL configurada;
+- adiciona `Accept: application/json`;
+- aborta após 10 s;
+- converte falhas de rede e timeout em `ApiError`;
+- respeita o envelope de erro do backend.
+
+### 5.3 Contrato de erro
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "campo: motivo"
+  }
+}
+```
+
+Códigos atuais: `http_error`, `validation_error`, `internal_error`. Novos códigos devem
+ser estáveis e documentados.
+
+### 5.4 Endpoints implementados
+
+| Método | Rota | Descrição |
+| --- | --- | --- |
+| GET | `/` | Metadados do serviço e links de documentação. |
+| GET | `/health` | Estado do serviço, versão, ambiente e timestamp UTC. |
+| GET | `/docs` | Swagger UI. |
+| GET | `/redoc` | ReDoc. |
+| GET | `/openapi.json` | Especificação OpenAPI. |
+
+### 5.5 Endpoints futuros (não implementados)
+
+Planejados para o Marco 1, **ainda inexistentes**:
+
+| Método | Rota (proposta) | Uso |
+| --- | --- | --- |
+| POST | `/api/analyses` | Enviar áudio e iniciar análise. |
+| GET | `/api/analyses/{id}` | Consultar status e resultado. |
+| GET | `/api/analyses/{id}/midi` | Baixar transcrição MIDI. |
+
+Esses contratos só devem ser implementados junto com o fluxo correspondente. Nenhum
+endpoint fictício foi criado no código.
+
+## 6. Fluxo de gravação ao vivo
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Usuário
+    participant UI as React
+    participant AU as Camada de áudio
+    participant AC as AudioContext / AudioWorklet
+    participant API as FastAPI
+
+    U->>UI: Clica em "Gravar" e autoriza o microfone
+    UI->>AU: startRecording()
+    AU->>AC: getUserMedia({ audio: true })
+    AC-->>AU: stream PCM
+    AU-->>UI: nível de entrada (feedback visual)
+    Note over AU,AC: Pré-análise pode ocorrer localmente
+    U->>UI: Clica em "Parar"
+    AU-->>UI: Blob de áudio + duração
+    UI-->>U: Reprodução local da gravação
+    opt Análise detalhada no servidor
+        UI->>API: POST /api/analyses (futuro)
+        API-->>UI: id + status (futuro)
+    end
+```
+
+Decisão central: o fluxo de áudio ao vivo **não** envia amostras continuamente ao
+servidor. O servidor só recebe um arquivo fechado quando uma análise mais pesada for
+solicitada.
+
+## 7. Fluxo de importação de arquivos
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Usuário
+    participant UI as React
+    participant AU as Camada de áudio
+    participant API as FastAPI
+    participant ENG as Motor de áudio
+
+    U->>UI: Seleciona WAV/MP3
+    UI->>UI: Valida extensão, tamanho e tipo
+    UI->>AU: decodeAudioData()
+    AU-->>UI: AudioBuffer
+    alt Análise local
+        UI->>AU: Estima F0 e segmenta notas
+        AU-->>UI: eventos de nota
+    else Análise no servidor (futuro)
+        UI->>API: Upload do arquivo
+        API->>ENG: Pipeline de análise
+        ENG-->>API: notas + metadados
+        API-->>UI: resultado estruturado
+    end
+    UI->>UI: Renderiza piano roll em Canvas 2D
+    U->>UI: Exporta áudio ou MIDI
+```
+
+## 8. Onde cada processamento acontece
+
+| Tarefa | Cliente | Servidor | Observação |
+| --- | --- | --- | --- |
+| Permissão e captura de microfone | Sim | Não | Exclusivo do dispositivo. |
+| Reprodução e navegação no áudio | Sim | Não | Web Audio API. |
+| Medidor de nível em tempo real | Sim | Não | AudioWorklet. |
+| Detecção de pitch em tempo real | Sim (previsto) | Não | Requer validação de latência. |
+| Análise detalhada de arquivo | Opcional | Sim (previsto) | Librosa/SciPy no Python. |
+| Separação de vocais (Demucs) | Não | Sim (futuro) | Pesado; Marco 2. |
+| Correção de pitch | Não | Sim (futuro) | Marco 3. |
+| Persistência de projetos | — | Futuro | PostgreSQL apenas quando necessário. |
+
+## 9. Empacotamento desktop (futuro)
+
+```mermaid
+flowchart TB
+    TAURI["Tauri (Rust)"] --> WEBVIEW["WebView do sistema"]
+    WEBVIEW --> REACT["Frontend React reutilizado"]
+    TAURI --> FS["Acesso a arquivos locais"]
+    TAURI --> MIC["Captura de microfone"]
+    REACT --> API["Backend local ou remoto"]
+```
+
+Diretrizes para não inviabilizar o desktop:
+
+- não depender de `window.location` para localizar recursos;
+- isolar acesso a arquivos e microfone atrás de módulos;
+- não usar APIs exclusivas de navegador na camada de domínio;
+- manter a API acessível por HTTP local, permitindo embarcar o backend no futuro.
+
+O diretório `desktop/` contém apenas a documentação dessa etapa futura.
+
+## 10. Configuração e ambientes
+
+### Backend
+
+| Variável | Padrão | Efeito |
+| --- | --- | --- |
+| `VA_APP_NAME` | `Vocal Analyzer API` | Nome do serviço. |
+| `VA_APP_VERSION` | `0.1.0` | Versão reportada. |
+| `VA_ENVIRONMENT` | `development` | Ambiente. |
+| `VA_CORS_ORIGINS` | `["http://localhost:5173","http://127.0.0.1:5173"]` | Origens permitidas (JSON). |
+
+As configurações são carregadas por `pydantic-settings` e armazenadas em
+`app.state.settings`, garantindo isolamento entre instâncias e testes.
+
+### Frontend
+
+| Variável | Padrão | Efeito |
+| --- | --- | --- |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | Base de todas as chamadas HTTP. |
+
+## 11. Tratamento de erros
+
+- Erros esperados usam `AppError` com `code`, `message` e `status_code`.
+- Erros de validação são resumidos em uma mensagem legível.
+- Erros HTTP (404, 405) mantêm o mesmo envelope.
+- Exceções inesperadas são registradas em log e retornam `internal_error` sem stack trace.
+- No frontend, `ApiError` distingue `timeout`, `network_error` e erros HTTP.
+
+## 12. Estrutura do repositório
+
+```
+vocal-analyzer/
+├── frontend/            # React + TypeScript + Vite
+├── backend/             # FastAPI + motor de áudio em Python
+├── desktop/             # Documentação do empacotamento futuro (Tauri)
+├── docs/                # Documentação técnica
+├── .editorconfig
+├── .gitignore
+└── README.md
+```
+
+## 13. O que ainda não existe
+
+- Banco de dados, ORM e migrações.
+- Autenticação e usuários.
+- Upload, armazenamento e análise de áudio.
+- Detecção de pitch, segmentação e piano roll.
+- Catálogo de músicas, comparação e pontuação.
+- Correção vocal e separação de fontes.
+- Empacotamento desktop.

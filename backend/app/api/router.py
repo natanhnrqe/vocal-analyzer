@@ -1,0 +1,13 @@
+"""Agregador de rotas.
+
+Novas rotas (áudio, análises, músicas) devem ser registradas aqui para que
+``app.main`` continue com uma única responsabilidade: montar a aplicação.
+"""
+
+from fastapi import APIRouter
+
+from app.api.routes import health, meta
+
+router = APIRouter()
+router.include_router(health.router)
+router.include_router(meta.router)

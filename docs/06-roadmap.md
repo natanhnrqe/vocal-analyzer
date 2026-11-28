@@ -1,0 +1,251 @@
+# 06 — Roadmap
+
+O roadmap é organizado em fases e marcos. Cada marco só é considerado concluído quando
+todos os critérios verificáveis forem atendidos e registrados.
+
+## Fase 0 — Fundação técnica (concluída)
+
+**Objetivo:** estabelecer repositório, documentação, ambientes e contratos mínimos.
+
+| Entregável | Verificação |
+| --- | --- |
+| Monorepositório com `frontend/`, `backend/`, `docs/`, `desktop/` | Estrutura de diretórios conferida. |
+| Documentação técnica em português | 9 documentos com conteúdo real. |
+| Frontend React + TypeScript + Vite | `pnpm build` e `pnpm typecheck` sem erros. |
+| Lint e formatação do frontend | `pnpm lint` e `pnpm format:check` aprovados. |
+| Backend FastAPI com `/` e `/health` | Testes automatizados aprovados. |
+| CORS restrito ao frontend local | Teste de preflight e de origem desconhecida. |
+| Contrato de erro padronizado | Teste de 404 no formato `{"error": {...}}`. |
+| Testes automatizados | `uv run pytest` aprovado. |
+| Comunicação frontend → backend | Página inicial consulta `/health` e exibe o estado. |
+
+**Fora da fase 0:** qualquer funcionalidade de análise, banco, usuários ou desktop.
+
+---
+
+## Marco 1 — Analisador vocal
+
+**Objetivo:** transformar uma gravação de voz em notas musicais visualizadas em um piano
+roll, com oitava correta e exportação em MIDI.
+
+**Pré-requisitos:** fase 0 concluída.
+
+### Funcionalidades
+
+- Captura de microfone com seleção de dispositivo.
+- Gravação e reprodução.
+- Importação de WAV/MP3 e reprodução.
+- Detecção de F0 e conversão para notas.
+- Mitigação de erros de oitava.
+- Segmentação de notas.
+- Piano roll em Canvas 2D.
+- Painel com nota, oitava, frequência e duração.
+- Exportação do áudio e do MIDI.
+- Base para acompanhamento em tempo real.
+
+### Tarefas técnicas
+
+| ID | Tarefa | Depende de |
+| --- | --- | --- |
+| T1.1 | Definir contratos TypeScript de nota, análise e áudio (`NoteEvent`, `AnalysisResult`). | — |
+| T1.2 | Implementar `AudioContext` gerenciado e permissão de microfone. | T1.1 |
+| T1.3 | Implementar gravação com `AudioWorklet` e geração de WAV. | T1.2 |
+| T1.4 | Implementar reprodução e navegação no áudio. | T1.2 |
+| T1.5 | Implementar importação e decodificação de WAV/MP3. | T1.1 |
+| T1.6 | Implementar estimador de F0 no backend (YIN/pYIN) com testes sintéticos. | — |
+| T1.7 | Implementar conversão frequência → nota com cents (base já existente em `audio_engine/notes.py`). | T1.6 |
+| T1.8 | Implementar estratégia contra erro de oitava e métrica de avaliação. | T1.6 |
+| T1.9 | Implementar segmentação de notas com histerese e duração mínima. | T1.7, T1.8 |
+| T1.10 | Criar endpoint de análise e armazenamento temporário do arquivo. | T1.6 |
+| T1.11 | Implementar cliente de análise no frontend e estados de progresso/erro. | T1.10 |
+| T1.12 | Implementar piano roll em Canvas 2D com zoom e scroll. | T1.9 |
+| T1.13 | Implementar painel de detalhes da nota. | T1.9 |
+| T1.14 | Implementar exportação de áudio e MIDI. | T1.9 |
+| T1.15 | Medir precisão, latência e taxa de erro de oitava em dataset de referência. | T1.9 |
+| T1.16 | Implementar pré-visualização durante a gravação (opcional). | T1.3, T1.9 |
+
+### Dependências
+
+- Librosa/SciPy/NumPy instalados (já presentes).
+- Um dataset de referência (MIR-1K, PTDB-TUG ou gravações próprias anotadas).
+- Decisão sobre decodificação de MP3 no servidor ou no cliente.
+
+### Critérios de conclusão
+
+- [ ] Gravar, parar e reproduzir áudio no navegador sem erros.
+- [ ] Importar WAV e MP3 e reproduzir com controles de posição.
+- [ ] Detectar F0 de sinais sintéticos (seno, sawtooth) com erro conhecido e documentado.
+- [ ] Reportar nota e oitava corretas para pelo menos 90% dos quadros voiced de um dataset de validação — **meta a confirmar após a primeira medição**.
+- [ ] Medir e documentar a taxa de erro de oitava (não apenas afirmar que é baixa).
+- [ ] Segmentar notas e exibir piano roll coerente com o áudio.
+- [ ] Exibir nota, oitava, frequência e duração ao selecionar uma nota.
+- [ ] Exportar MIDI válido e abri-lo em um DAW.
+- [ ] Exportar o áudio original sem alteração.
+- [ ] Testes automatizados do motor de áudio e dos endpoints.
+- [ ] Relatório de medição de precisão e latência anexado à documentação.
+
+### Riscos
+
+| Risco | Probabilidade | Impacto | Mitigação |
+| --- | --- | --- | --- |
+| Erros de oitava em vozes graves/agudas | Alta | Alto | Comparar YIN/pYIN, usar faixa de F0 por perfil, validar com dataset. |
+| Latência do acompanhamento em tempo real | Média | Médio | Começar com análise offline; medir antes de prometer tempo real. |
+| Ruído e consoantes gerando notas falsas | Alta | Médio | VAD, limiar de confiança, duração mínima e histerese. |
+| Vibrato dividindo uma nota em várias | Alta | Médio | Suavização de contorno e agrupamento por estabilidade. |
+| MP3 no backend | Média | Médio | Decodificar no navegador ou adicionar dependência dedicada. |
+| Piano roll com desempenho ruim | Média | Médio | Desenho por viewport, `requestAnimationFrame`, camadas em Canvas. |
+
+---
+
+## Marco 2 — Treinador vocal
+
+**Objetivo:** praticar músicas comparando a execução do usuário com uma referência vocal.
+
+**Pré-requisitos:** Marco 1 concluído (detecção e segmentação confiáveis).
+
+### Funcionalidades
+
+- Catálogo de músicas e tonalidades.
+- Reprodução de referência e faixa vocal isolada.
+- Captura da voz durante a prática.
+- Comparação de afinação, oitava, duração e timing.
+- Pontuação e relatório visual.
+- Primeira versão com referências pré-analisadas.
+
+### Tarefas técnicas
+
+| ID | Tarefa | Depende de |
+| --- | --- | --- |
+| T2.1 | Modelar `Song`, `VocalTrack` e metadados de referência. | Marco 1 |
+| T2.2 | Definir formato de referência pré-analisada (JSON + áudio). | T2.1 |
+| T2.3 | Implementar catálogo e seleção de música/tonalidade. | T2.1 |
+| T2.4 | Implementar reprodução sincronizada com captura. | T2.2 |
+| T2.5 | Implementar alinhamento temporal entre execução e referência. | T2.4 |
+| T2.6 | Implementar comparação de pitch com tolerância em cents. | T2.5 |
+| T2.7 | Implementar classificação de erro de oitava. | T2.6 |
+| T2.8 | Implementar comparação de duração e timing. | T2.5 |
+| T2.9 | Implementar algoritmo de pontuação reproduzível. | T2.6–T2.8 |
+| T2.10 | Implementar relatório visual no piano roll. | T2.9 |
+| T2.11 | Avaliar Demucs para separação de vocais. | T2.2 |
+| T2.12 | Integrar separação automática, se aprovada. | T2.11 |
+
+### Dependências
+
+- Marco 1 estável.
+- Catálogo inicial de músicas com referências analisadas e direitos de uso.
+- Definição de tolerâncias e pesos da pontuação.
+
+### Critérios de conclusão
+
+- [ ] Catálogo lista músicas e permite escolher tonalidade.
+- [ ] Referência toca sincronizada com a captura.
+- [ ] Comparação identifica acertos, desafinações e erros de oitava.
+- [ ] Erro de 12 semitons é classificado como oitava, não como desafinação genérica.
+- [ ] Relatório mostra acertos e erros no piano roll.
+- [ ] Pontuação é determinística e documentada.
+- [ ] Fluxo funciona com referências pré-analisadas, sem Demucs.
+- [ ] Testes cobrem comparação, pontuação e classificação de erros.
+
+### Riscos
+
+| Risco | Probabilidade | Impacto | Mitigação |
+| --- | --- | --- | --- |
+| Desalinhamento temporal entre referência e usuário | Alta | Alto | Alinhamento por onsets e janela de tolerância. |
+| Latência de reprodução + captura | Alta | Alto | Medir latência do dispositivo; compensar offset. |
+| Direitos autorais das músicas | Média | Alto | Usar obras livres ou licenciadas; documentar. |
+| Demucs lento/pesado | Alta | Médio | Manter referências pré-analisadas como caminho padrão. |
+| Pontuação injusta ou opaca | Média | Médio | Pesos documentados e testes com casos conhecidos. |
+
+---
+
+## Marco 3 — Editor e corretor vocal
+
+**Objetivo:** corrigir e editar a afinação de gravações preservando expressividade.
+
+**Pré-requisitos:** Marco 1 concluído; modelo de notas estável.
+
+### Funcionalidades
+
+- Correção automática e manual de pitch.
+- Mudança de tonalidade.
+- Intensidade de correção configurável.
+- Ajuste de duração.
+- Preservação de vibrato.
+- Controle de transições.
+- Exportação do áudio corrigido.
+
+### Tarefas técnicas
+
+| ID | Tarefa | Depende de |
+| --- | --- | --- |
+| T3.1 | Definir modelo de edição por nota (pitch alvo, intensidade, duração). | Marco 1 |
+| T3.2 | Implementar resíntese/phase vocoder para deslocamento de pitch. | T3.1 |
+| T3.3 | Implementar correção automática para escala/tonalidade. | T3.2 |
+| T3.4 | Implementar edição manual de notas. | T3.2 |
+| T3.5 | Implementar controle de intensidade da correção. | T3.3 |
+| T3.6 | Implementar mudança de tonalidade. | T3.3 |
+| T3.7 | Implementar preservação de vibrato. | T3.2 |
+| T3.8 | Implementar controle de transições entre notas. | T3.2 |
+| T3.9 | Implementar ajuste de duração. | T3.2 |
+| T3.10 | Implementar exportação do áudio corrigido. | T3.9 |
+| T3.11 | Avaliar qualidade com métricas objetivas e escuta crítica. | T3.10 |
+
+### Dependências
+
+- Técnica de manipulação de pitch escolhida e validada (phase vocoder, PSOLA ou modelo neural).
+- Formato de projeto/edição definido (mesmo sem banco, pode ser serializado em JSON).
+
+### Critérios de conclusão
+
+- [ ] Correção automática aproxima notas da escala alvo.
+- [ ] Edição manual altera apenas a nota selecionada.
+- [ ] Intensidade 0% preserva o áudio original de forma perceptualmente equivalente.
+- [ ] Vibrato é preservado e mensurável antes/depois.
+- [ ] Transições podem ser suavizadas ou mantidas.
+- [ ] Exportação preserva taxa de amostragem e canais.
+- [ ] Artefatos audíveis são documentados e limitados.
+- [ ] Testes comparam entrada/saída em cenários controlados.
+
+### Riscos
+
+| Risco | Probabilidade | Impacto | Mitigação |
+| --- | --- | --- | --- |
+| Artefatos de resíntese | Alta | Alto | Prototipar algoritmos, medir e limitar faixa de correção. |
+| Perda de vibrato | Alta | Alto | Separar contorno lento (nota) de modulação rápida (vibrato). |
+| Expectativa de Auto-Tune em tempo real | Média | Médio | Comunicar claramente que a edição é offline por nota. |
+| Complexidade de UI de edição | Alta | Médio | Começar por correção automática e um único controle de intensidade. |
+
+---
+
+## Sequenciamento e qualidade
+
+```mermaid
+gantt
+    title Roadmap macro (ordem, não datas)
+    dateFormat  YYYY-MM-DD
+    axisFormat  %b
+    section Fundação
+    Fase 0 - estrutura e documentação :done, f0, 2026-01-01, 14d
+    section Marco 1
+    Captura e importação               :m1a, after f0, 21d
+    Pitch e oitavas                    :m1b, after m1a, 30d
+    Segmentação e piano roll           :m1c, after m1b, 21d
+    Exportação e medição               :m1d, after m1c, 14d
+    section Marco 2
+    Catálogo e referência              :m2a, after m1d, 21d
+    Comparação e pontuação             :m2b, after m2a, 30d
+    section Marco 3
+    Edição e correção                  :m3a, after m2b, 45d
+```
+
+> O diagrama representa **ordem de dependência**, não compromisso de prazo.
+
+### Definition of Done (todos os marcos)
+
+- Funcionalidade implementada e revisada.
+- Testes automatizados cobrindo o comportamento principal.
+- Lint, formatação e typecheck aprovados.
+- Documentação atualizada (requisitos, arquitetura e limitações).
+- Métricas relevantes medidas e registradas.
+- Nenhum dado sensível em logs.
+- Critérios de conclusão do marco verificados um a um.
