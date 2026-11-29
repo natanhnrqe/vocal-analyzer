@@ -57,9 +57,13 @@ async function toApiError(response: Response): Promise<ApiError> {
  * Centraliza base URL, timeout, cabeçalhos e tradução de erros para que os
  * serviços de domínio (health, áudio, análise) fiquem triviais.
  */
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
   const headers = new Headers(init.headers)
 
   if (!headers.has('Accept')) {

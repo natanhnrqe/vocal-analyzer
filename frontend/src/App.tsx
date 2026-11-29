@@ -1,7 +1,7 @@
-import { HomePage } from './features/home/HomePage'
+import { LabPage } from './features/lab/LabPage'
 
 function App() {
-  return <HomePage />
+  return <LabPage />
 }
 
 export default App
