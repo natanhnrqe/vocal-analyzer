@@ -19,8 +19,13 @@ pnpm install
 pnpm dev
 ```
 
-O dev server roda em <http://localhost:5173> com porta fixa. O backend deve estar em
-<http://localhost:8000> para que a página inicial exiba "API online".
+O Vocal Analyzer Lab abre em <http://localhost:5173>. Mantenha o backend em
+<http://localhost:8000> para carregar as opções de análise e enviar os áudios.
+
+O microfone exige localhost ou HTTPS e suporte a Web Audio API e AudioWorklet.
+A captura usa PCM mono de 16 bits na taxa de amostragem do navegador. O navegador
+precisa conseguir reproduzir o WAV importado. O player e o envio usam o mesmo
+arquivo. Consulte na interface os limites de duração e tamanho.
 
 ## Scripts
 
@@ -29,6 +34,7 @@ O dev server roda em <http://localhost:5173> com porta fixa. O backend deve esta
 | `pnpm dev`          | Dev server com HMR.                        |
 | `pnpm build`        | Typecheck + build de produção em `dist/`.  |
 | `pnpm preview`      | Servir o build em <http://localhost:4173>. |
+| `pnpm test`         | Testar contratos, métricas e WAV com Node. |
 | `pnpm lint`         | Lint com oxlint.                           |
 | `pnpm lint:fix`     | Lint com correções automáticas.            |
 | `pnpm typecheck`    | Verificação de tipos com TypeScript.       |
@@ -48,10 +54,10 @@ Copie `.env.example` para `.env.local` se precisar alterar a URL.
 ```
 src/
 ├── components/   # StatusBadge, FeatureCard e futuros componentes visuais
-├── features/     # home/ e futuras fatias verticais
-├── audio/        # Web Audio API e AudioWorklet (Marco 1)
-├── services/     # services/api/client.ts, health.ts
-├── hooks/        # useBackendHealth e futuros hooks
+├── features/     # Página do laboratório, gráfico e resumo
+├── audio/        # Captura por AudioWorklet e leitura/escrita de WAV
+├── services/     # Cliente HTTP, configurações e análise de pitch
+├── hooks/        # Ciclo de vida da gravação e verificação da API
 ├── types/        # Contratos da API e ambiente
 └── utils/        # getApiBaseUrl e funções puras
 ```

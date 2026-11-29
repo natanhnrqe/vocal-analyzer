@@ -56,12 +56,30 @@ backend/
 │   ├── api/            # Rotas HTTP e agregador de routers
 │   ├── core/           # Configuração, erros e infraestrutura transversal
 │   ├── schemas/        # Contratos Pydantic de entrada/saída
-│   ├── services/       # Casos de uso (ainda vazio por design)
+│   ├── services/       # Preparo dos uploads e execução do estimador
 │   ├── audio_engine/   # DSP e teoria musical, sem dependência de HTTP
 │   └── main.py         # Fábrica da aplicação FastAPI
 ├── evaluation/         # Avaliação de pitch (CLI, manifesto, fixtures)
 └── tests/              # Testes automatizados com pytest
 ```
+
+## Análise de pitch via HTTP
+
+`GET /analysis/pitch/config` publica os padrões de `PitchConfig`, as opções de
+`fmax_hz` e os limites de entrada do laboratório.
+
+`POST /analysis/pitch` recebe os bytes de um WAV mono ou estéreo como corpo
+`audio/wav`. Os parâmetros opcionais na URL são `fmin_hz` (padrão 65) e
+`fmax_hz` (1000 por padrão ou 1200). O limite de entrada é 16 MiB e 30 segundos.
+
+```powershell
+curl.exe --fail-with-body -H "Content-Type: audio/wav" --data-binary "@voz.wav" "http://localhost:8000/analysis/pitch?fmax_hz=1200"
+```
+
+A rota encaminha o WAV ao serviço, que o prepara a 22.050 Hz e chama o pYIN.
+A resposta usa `AnalysisResultModel` e inclui metadados, frames de pitch,
+parâmetros efetivos, avisos e `notes: []`. Frames sem vozeamento têm
+`voiced: false` e `frequency_hz: null`. As falhas usam o contrato de erro da API.
 
 ## Avaliação de pitch
 

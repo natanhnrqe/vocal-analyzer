@@ -2,11 +2,10 @@
 
 > Análise vocal e aprendizado musical: da gravação de voz ao piano roll.
 
-**Estado atual: Marco 1 em andamento — estimativa de pitch validada, segmentação
-pendente.** O backend estima F0 com pYIN, calcula métricas e possui ambiente de
-avaliação com referências; segmentação de notas, piano roll e fluxo HTTP de análise
-ainda não existem. A interface e a API funcionam, mas **nenhuma análise é exposta via
-HTTP ainda**.
+**Estado atual: Marco 1 em andamento.** O Vocal Analyzer Lab grava pelo microfone
+ou importa WAV e exibe a curva de frequência fundamental (F0) estimada pelo pYIN.
+Uma nota ou frequência de referência permite comparar a afinação. O backend também
+mantém um ambiente de avaliação reproduzível.
 
 ## O problema
 
@@ -50,7 +49,7 @@ vocal-analyzer/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/     # Componentes visuais reutilizáveis
-│   │   ├── features/       # Funcionalidades (home, futuras análises)
+│   │   ├── features/       # Laboratório vocal e interface inicial
 │   │   ├── audio/          # Web Audio API e AudioWorklet (Marco 1)
 │   │   ├── services/       # Cliente HTTP da API
 │   │   ├── hooks/          # Hooks reutilizáveis
@@ -63,7 +62,7 @@ vocal-analyzer/
 │   │   ├── api/            # Rotas e dependências HTTP
 │   │   ├── core/           # Configuração e tratamento de erros
 │   │   ├── schemas/        # Contratos Pydantic
-│   │   ├── services/       # Casos de uso (futuro)
+│   │   ├── services/       # Casos de uso da análise
 │   │   ├── audio_engine/   # DSP e teoria musical
 │   │   └── main.py         # Fábrica da aplicação FastAPI
 │   ├── tests/
@@ -118,8 +117,14 @@ cd frontend
 pnpm dev
 ```
 
-Acesse <http://localhost:5173>. A página inicial consulta `/health` e mostra se a API está
-online.
+Acesse <http://localhost:5173> e permita o uso do microfone ao clicar em **Gravar voz**.
+Cante uma nota sustentada por alguns segundos, clique em **Parar gravação** e ouça a
+captura. Você também pode escolher **Importar WAV**. Selecione a nota que tentou cantar
+ou informe uma frequência manual, escolha `fmax` e clique em **Analisar pitch**.
+
+O resumo usa a mediana dos frames vozeados e mostra quanto ela difere da referência em
+cents. A confiança média descreve a probabilidade de vozeamento. O gráfico preserva
+as pausas e indica os frames sem vozeamento.
 
 ## Testes e qualidade
 
@@ -127,6 +132,7 @@ online.
 
 ```bash
 cd frontend
+pnpm test
 pnpm lint
 pnpm typecheck
 pnpm format:check
@@ -171,9 +177,10 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 ## O que já existe
 
 - Monorepositório com frontend, backend, docs e pasta do desktop.
-- Frontend React/TypeScript/Vite com página inicial e verificação da API.
+- Laboratório React/TypeScript/Vite com captura PCM, importação e reprodução de WAV.
 - Cliente HTTP tipado, com timeout e contrato de erro.
-- API FastAPI com `GET /` e `GET /health`.
+- API FastAPI com `GET /`, `GET /health`, `GET /analysis/pitch/config` e
+  `POST /analysis/pitch`.
 - CORS restrito às origens locais do frontend.
 - Contrato de erro padronizado.
 - Conversão pura frequência ↔ MIDI ↔ nota, com testes.
@@ -189,8 +196,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 
 ## O que ainda não existe
 
-- Captura de microfone, gravação e reprodução.
-- Importação de arquivos de áudio e endpoint de análise.
+- Importação de MP3.
 - Segmentação de notas, suavização temporal e mitigação de erro de oitava.
 - Piano roll.
 - Exportação de áudio e MIDI.
