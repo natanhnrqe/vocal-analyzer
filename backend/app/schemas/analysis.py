@@ -2,7 +2,7 @@
 
 Estes modelos definem a borda HTTP. O motor de áudio trabalha com os
 dataclasses de ``app.audio_engine.contracts``; a conversão é explícita via
-``from_domain``. Nenhum endpoint de análise foi implementado nesta etapa.
+``from_domain``.
 """
 
 from __future__ import annotations
@@ -22,6 +22,16 @@ from app.audio_engine.notes import NOTE_NAMES
 
 _TIME_EPSILON = 1e-6
 ParameterValue = str | int | float | bool | None
+
+
+class PitchAnalysisConfigModel(BaseModel):
+    """Padrões do motor e limites de entrada do laboratório."""
+
+    fmin_hz: float
+    fmax_hz: float
+    fmax_options_hz: tuple[float, ...]
+    max_audio_bytes: int
+    max_duration_seconds: int
 
 
 class PitchFrameModel(BaseModel):

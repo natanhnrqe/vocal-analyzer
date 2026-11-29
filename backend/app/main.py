@@ -24,10 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description=(
-            "API do Vocal Analyzer. Nesta etapa a API expõe apenas endpoints "
-            "de sistema; a análise de áudio será adicionada no Marco 1."
-        ),
+        description="API do Vocal Analyzer para estimar a frequência fundamental da voz.",
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",

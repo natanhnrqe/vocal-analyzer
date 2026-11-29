@@ -6,8 +6,9 @@ Novas rotas (áudio, análises, músicas) devem ser registradas aqui para que
 
 from fastapi import APIRouter
 
-from app.api.routes import health, meta
+from app.api.routes import analysis, health, meta
 
 router = APIRouter()
 router.include_router(health.router)
 router.include_router(meta.router)
+router.include_router(analysis.router)
