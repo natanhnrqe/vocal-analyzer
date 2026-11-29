@@ -1,4 +1,5 @@
 import processorUrl from './pcmCapture.worklet.js?url&no-inline'
+import { openUnprocessedMicrophone } from './microphoneInput'
 import {
   encodeMonoWav,
   PCM_BYTES_PER_SAMPLE,
@@ -57,20 +58,9 @@ export async function captureMicrophone(
     const resumed = context.resume()
     // A permissão do microfone pode demorar, enquanto o contexto já pode falhar.
     void resumed.catch(() => {})
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    })
+    stream = await openUnprocessedMicrophone()
     signal.throwIfAborted()
     track = stream.getAudioTracks()[0]
-    const settings = track.getSettings()
-    if (settings.echoCancellation || settings.noiseSuppression || settings.autoGainControl) {
-      throw new Error('O navegador manteve efeitos ativos no microfone. Tente outro dispositivo.')
-    }
 
     await resumed
     await context.audioWorklet.addModule(processorUrl)
@@ -116,14 +106,6 @@ export async function captureMicrophone(
     }
   } catch (error) {
     release()
-    if (error instanceof DOMException && error.name === 'NotAllowedError') {
-      throw new Error(
-        'Permita o acesso ao microfone nas configurações do navegador e tente novamente.',
-      )
-    }
-    if (error instanceof DOMException && error.name === 'NotFoundError') {
-      throw new Error('Nenhum microfone foi encontrado.')
-    }
     throw error
   }
 }

@@ -403,3 +403,63 @@ Criar `backend/evaluation/`, fora do pacote `app`:
 - Baixar MIR-1K/PTDB-TUG agora: licença e tamanho ainda não avaliados; adiado para T1.15.
 - Versionar gravações pessoais: viola privacidade e infla o repositório.
 - Avaliar só no CI com senoides: esconderia os problemas de voz real (confiança, oitava).
+
+---
+
+## ADR-011 — YIN no navegador para o monitor de pitch
+
+**Status:** Experimental até a validação com canto e a medição acústica em dispositivos.
+**Data:** 2026-11-28
+
+### Contexto e decisão
+
+No protótipo de planejamento desta máquina, o pYIN levou 68 ms no p95 para
+calcular um frame e 98 ms para cinco frames com sobreposição, sem transporte.
+O primeiro número já excede o orçamento de 100 ms quando somado aos 46 ms
+necessários para completar a janela após seu centro. Processar localmente
+também evita enviar áudio contínuo ao servidor (RNF-22).
+
+O monitor captura PCM mono em blocos de aproximadamente 10 ms e executa o YIN
+em um Web Worker, com janela de 48 ms e passo de 12 ms. A comunicação devolve
+cada buffer ao AudioWorklet após o consumo do resultado. Quatro buffers limitam
+o trabalho acumulado. O índice de amostra e a origem vêm do relógio de áudio.
+Acima de 32 kHz, um FIR passa-baixas antecede a decimação, que preserva a
+referência temporal no centro do filtro. Um salto no índice reinicia o filtro
+e o rastreador.
+
+O marcador de silêncio usa RMS na janela central de 12 ms, inicialmente em
+−65 dBFS. A periodicidade mínima do YIN é 0,84. O rastreador exige confirmação
+de um salto de oitava dentro de 80 cents e concordância de até 60 cents entre
+os dois candidatos. Uma mediana de três frames reduz oscilações no gráfico.
+Esses valores são provisórios. A periodicidade descreve o candidato do YIN,
+enquanto a análise de WAV usa a confiança de vozeamento do pYIN.
+
+### Validação e próximos passos
+
+`pnpm test` cobre sinais de referência, silêncio, ruído, vibrato, glissando,
+saltos de oitava, posicionamento de frames, falhas de captura e um histórico
+de 30 minutos simulado.
+
+Na captura simulada de 44,1 kHz no Windows, o p95 no Worker foi de **0,8 ms**
+no Chrome e **0,9 ms** no Edge. O p95 entre o centro do frame e o callback de
+animação foi de **50,2 ms** e **50,9 ms**, respectivamente, pelo relógio do
+navegador. Ambos recuperaram a curva após uma pausa de 320 ms na thread
+principal, com uma lacuna de 284 ms no gráfico.
+
+Em reprodução no ritmo de captura das amostras de avaliação, o p95 de CPU
+ficou entre 0,6 e 0,9 ms. Nos trechos sustentados de E2 a C6 com faixa de
+1.200 Hz, houve 100% de cobertura vozeada, erro absoluto mediano de 0,14 cent
+e zero erros de oitava. O vibrato sintético de ±50 cents teve percentis
+5 e 95 em aproximadamente −45 e +45 cents. O trecho LibriSpeech resultou
+em 431 de 1.231 frames vozeados. Como a fala não tem referência de F0, esse
+trecho serve como checagem qualitativa.
+
+Para validar a latência física, emitir tons graves,
+médios e agudos com início conhecido e filmar ou medir a resposta visual com
+um sensor. Registrar p50 e p95 entre cada início e a primeira indicação correta
+e estável, separando o tempo de permissão. Validar canto gravado, Firefox,
+Safari e um telefone físico antes de promover o monitor.
+
+Reavaliar pYIN incremental no Worker se os testes em canto mostrarem que o
+YIN perde cobertura ou estabilidade. Uma API WebSocket com pYIN seria uma
+alternativa para diagnóstico local com atualização mais lenta.

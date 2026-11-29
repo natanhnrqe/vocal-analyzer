@@ -27,6 +27,25 @@ A captura usa PCM mono de 16 bits na taxa de amostragem do navegador. O navegado
 precisa conseguir reproduzir o WAV importado. O player e o envio usam o mesmo
 arquivo. Consulte na interface os limites de duração e tamanho.
 
+## Monitor ao vivo
+
+Abra [Ao vivo](http://localhost:5173/#live), selecione a faixa e clique em
+**Iniciar monitor**. A tela mostra a nota mais próxima, a oitava, a frequência e o
+desvio em cents. O gráfico conserva os últimos dez segundos. Marcas distintas
+identificam silêncio, estimativas incertas e falhas de captura. **Parar monitor**
+libera o microfone e congela o gráfico. Sair da página ou ocultar a aba também
+encerra a captura.
+
+Durante uma incerteza curta, a última leitura confiável permanece visível por até
+200 ms como **Pitch retido**, com estilo próprio para não parecer uma medição nova.
+Se a incerteza continuar, a tela volta para **Pitch incerto**. Silêncio real e falhas
+de captura não são mascarados pela retenção. O intervalo é configurável em
+`src/audio/live/pitchPresentation.ts` (`DEFAULT_PITCH_RETENTION_SECONDS`).
+
+O modo ao vivo é experimental e funciona localmente, inclusive com o backend
+desligado. O navegador precisa ter AudioWorklet e Web Worker. A escolha da faixa
+vale para a próxima sessão de captura.
+
 ## Scripts
 
 | Script              | Função                                     |
@@ -34,7 +53,7 @@ arquivo. Consulte na interface os limites de duração e tamanho.
 | `pnpm dev`          | Dev server com HMR.                        |
 | `pnpm build`        | Typecheck + build de produção em `dist/`.  |
 | `pnpm preview`      | Servir o build em <http://localhost:4173>. |
-| `pnpm test`         | Testar contratos, métricas e WAV com Node. |
+| `pnpm test`         | Testar WAV e o pipeline ao vivo com Node.  |
 | `pnpm lint`         | Lint com oxlint.                           |
 | `pnpm lint:fix`     | Lint com correções automáticas.            |
 | `pnpm typecheck`    | Verificação de tipos com TypeScript.       |

@@ -240,8 +240,8 @@ sequenceDiagram
 | Permissão e captura de microfone | Sim | Não | Exclusivo do dispositivo. |
 | Reprodução e navegação no áudio | Sim | Não | Web Audio API. |
 | Medidor de nível em tempo real | Sim | Não | AudioWorklet. |
-| Detecção de pitch em tempo real | Sim (previsto) | Não | Requer validação de latência. |
-| Análise detalhada de arquivo | Opcional | Sim (previsto) | Librosa/SciPy no Python. |
+| Detecção de pitch em tempo real | Sim (experimental) | Não | AudioWorklet → Web Worker (YIN) → gráfico Canvas. |
+| Análise detalhada de arquivo | — | Sim | pYIN com Librosa/SciPy no Python. |
 | Separação de vocais (Demucs) | Não | Sim (futuro) | Pesado; Marco 2. |
 | Correção de pitch | Não | Sim (futuro) | Marco 3. |
 | Persistência de projetos | — | Futuro | PostgreSQL apenas quando necessário. |

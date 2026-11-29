@@ -43,7 +43,7 @@ export function centsFromReference(frequencyHz: number, referenceHz: number): nu
   return 1200 * (Math.log2(frequencyHz) - Math.log2(referenceHz))
 }
 
-function describeFrequency(frequencyHz: number): NoteDescription {
+export function describeFrequency(frequencyHz: number): NoteDescription {
   const exactMidi = A4_MIDI + centsFromReference(frequencyHz, A4_FREQUENCY_HZ) / 100
   const midi = Math.round(exactMidi)
   return {
