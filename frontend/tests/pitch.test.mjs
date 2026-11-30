@@ -19,7 +19,20 @@ test('preserva a ordem, a confiança e o pitch nulo do contrato HTTP', () => {
       { time_seconds: 0, frequency_hz: 440, confidence: 0.82, voiced: true },
       { time_seconds: 0.1, frequency_hz: null, confidence: 0.1, voiced: false },
     ],
-    notes: [],
+    notes: [
+      {
+        start_seconds: 0,
+        end_seconds: 0.5,
+        duration_seconds: 0.5,
+        frequency_hz: 440,
+        midi: 69,
+        name: 'A',
+        octave: 4,
+        cents: 0,
+        confidence: 0.8,
+        pitch_curve_hz: [439, 440, 441],
+      },
+    ],
     algorithm,
     warnings,
   })
@@ -29,6 +42,20 @@ test('preserva a ordem, a confiança e o pitch nulo do contrato HTTP', () => {
     frames: [
       { timeSeconds: 0, frequencyHz: 440, confidence: 0.82, voiced: true },
       { timeSeconds: 0.1, frequencyHz: null, confidence: 0.1, voiced: false },
+    ],
+    notes: [
+      {
+        startSeconds: 0,
+        endSeconds: 0.5,
+        durationSeconds: 0.5,
+        frequencyHz: 440,
+        midi: 69,
+        name: 'A',
+        octave: 4,
+        cents: 0,
+        confidence: 0.8,
+        pitchCurveHz: [439, 440, 441],
+      },
     ],
     algorithm,
     warnings,

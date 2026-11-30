@@ -31,10 +31,19 @@ arquivo. Consulte na interface os limites de duração e tamanho.
 
 Abra [Ao vivo](http://localhost:5173/#live), selecione a faixa e clique em
 **Iniciar monitor**. A tela mostra a nota mais próxima, a oitava, a frequência e o
-desvio em cents. O gráfico conserva os últimos dez segundos. Marcas distintas
-identificam silêncio, estimativas incertas e falhas de captura. **Parar monitor**
-libera o microfone e congela o gráfico. Sair da página ou ocultar a aba também
-encerra a captura.
+desvio em cents. O piano roll conserva os últimos dez segundos: o eixo vertical é
+o teclado MIDI, com semitons, oitavas e notas rotuladas; o horizontal é o tempo.
+A trajetória usa as medições reais, sem suavização, e é interrompida em silêncio,
+incerteza ou falha de captura. O zoom vertical (2, 3, 4 oitavas ou a faixa inteira)
+acompanha a nota cantada. **Parar monitor** libera o microfone e congela o gráfico.
+Sair da página ou ocultar a aba também encerra a captura.
+
+O piano roll também desenha as notas segmentadas como blocos no semitom mais próximo,
+atrás da curva contínua. Use **Notas** para mostrar ou ocultar os blocos. A última nota
+em andamento aparece com contorno tracejado (**provisória**) até que silêncio,
+incerteza ou uma troca de pitch confirmem seu fim. Os blocos são derivados dos mesmos
+eventos brutos; o histórico e a curva contínua não são alterados. Os parâmetros ficam
+em `src/audio/live/noteSegmentation.ts` e espelham os do backend.
 
 Durante uma incerteza curta, a última leitura confiável permanece visível por até
 200 ms como **Pitch retido**, com estilo próprio para não parecer uma medição nova.

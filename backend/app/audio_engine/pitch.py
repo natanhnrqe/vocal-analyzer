@@ -31,6 +31,7 @@ from app.audio_engine.contracts import (
     AudioMetadata,
     PitchFrame,
 )
+from app.audio_engine.segmentation import SegmentationConfig, segment_notes
 
 ANALYZER_NAME: Final = "librosa.pyin"
 ANALYZER_VERSION: Final = librosa.__version__
@@ -38,10 +39,6 @@ ANALYZER_VERSION: Final = librosa.__version__
 # Abaixo deste número de períodos da menor F0, a janela é curta demais para
 # uma estimativa estável. É uma heurística documentada, não um teorema.
 _MIN_PERIODS_PER_WINDOW: Final = 2.5
-
-_SEGMENTATION_WARNING: Final = (
-    "Segmentação de notas não implementada nesta versão; nenhum NoteEvent foi gerado."
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,20 +209,22 @@ def analyze_pitch(
     sample_rate_hz: int,
     *,
     config: PitchConfig | None = None,
+    segmentation_config: SegmentationConfig | None = None,
     analysis_id: str | None = None,
 ) -> AnalysisResult:
-    """Executa a análise de pitch e monta um :class:`AnalysisResult`.
+    """Executa a análise de pitch, segmenta notas e monta um :class:`AnalysisResult`.
 
-    A segmentação de notas ainda não existe, portanto ``notes`` é sempre vazio
-    e um aviso explícito é incluído no resultado.
+    ``notes`` deriva dos frames; o contorno original permanece intacto.
     """
     mono, channels = _prepare_signal(signal, sample_rate_hz)
     sample_rate = _validate_sample_rate(sample_rate_hz)
     effective_config = config or PitchConfig()
     _validate_config_for_sample_rate(effective_config, sample_rate)
+    effective_segmentation = segmentation_config or SegmentationConfig()
 
     frames = _estimate_frames(mono, sample_rate, effective_config)
     duration_seconds = mono.size / sample_rate
+    notes = segment_notes(frames, effective_segmentation)
 
     warnings: list[str] = []
     if duration_seconds < effective_config.frame_length / sample_rate:
@@ -234,7 +233,8 @@ def analyze_pitch(
         )
     if not any(frame.voiced for frame in frames):
         warnings.append("Nenhum frame com pitch foi detectado.")
-    warnings.append(_SEGMENTATION_WARNING)
+    elif not notes:
+        warnings.append("Nenhuma nota musical estável foi segmentada.")
 
     return AnalysisResult(
         analysis_id=analysis_id,
@@ -244,7 +244,7 @@ def analyze_pitch(
             channels=channels,
         ),
         pitch_frames=frames,
-        notes=(),
+        notes=notes,
         algorithm=AlgorithmInfo(
             name=ANALYZER_NAME,
             version=ANALYZER_VERSION,
@@ -255,6 +255,17 @@ def analyze_pitch(
                 "hop_length": effective_config.hop_length,
                 "resolution_semitones": effective_config.resolution_semitones,
                 "center": effective_config.center,
+                "segmentation_min_note_seconds": effective_segmentation.min_note_seconds,
+                "segmentation_smoothing_seconds": effective_segmentation.smoothing_seconds,
+                "segmentation_drift_window_seconds": effective_segmentation.drift_window_seconds,
+                "segmentation_max_drift_cents_per_second": (
+                    effective_segmentation.max_drift_cents_per_second
+                ),
+                "segmentation_max_spread_cents": effective_segmentation.max_spread_cents,
+                "segmentation_note_change_cents": effective_segmentation.note_change_cents,
+                "segmentation_max_interruption_seconds": (
+                    effective_segmentation.max_interruption_seconds
+                ),
             },
         ),
         warnings=tuple(warnings),

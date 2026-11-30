@@ -142,6 +142,45 @@
   grid-column: 1 / -1;
 }
 
+.live-history-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.live-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.live-toggle input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-accent);
+}
+
+.live-zoom select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
 .live-figure {
   min-width: 0;
   margin: 0;
@@ -150,7 +189,8 @@
 .live-chart {
   display: block;
   width: 100%;
-  height: clamp(230px, 40vh, 380px);
+  height: clamp(320px, 56vh, 560px);
+  border-radius: var(--radius-sm);
 }
 
 .live-legend {
@@ -175,6 +215,23 @@
 
 .live-key-pitch {
   --key-color: var(--color-accent);
+}
+
+.live-key-note {
+  --key-color: var(--color-accent);
+}
+
+.live-key-note::before {
+  border-top-width: 7px;
+  border-radius: 2px;
+}
+
+.live-key-retained {
+  --key-color: var(--color-neutral);
+}
+
+.live-key-retained::before {
+  border-top-style: dashed;
 }
 
 .live-key-quiet {

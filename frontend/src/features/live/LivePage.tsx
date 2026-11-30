@@ -5,12 +5,15 @@ import { useLivePitch } from '../../hooks/useLivePitch'
 import { formatCents, formatNumber } from '../lab/format'
 import { describeFrequency } from '../lab/pitchSummary'
 import { LiveChart } from './LiveChart'
+import { VERTICAL_ZOOM_OPTIONS } from './pianoRoll'
 import './LivePage.css'
 
 export function LivePage() {
   const live = useLivePitch()
   const [maxHz, setMaxHz] = useState<LiveMaxHz>(1000)
   const [plotMax, setPlotMax] = useState<LiveMaxHz>(maxHz)
+  const [verticalSpan, setVerticalSpan] = useState<number | null>(36)
+  const [showNotes, setShowNotes] = useState(true)
   const listening = live.phase === 'listening'
   const opening = live.phase === 'opening'
   const presentation = live.presentation
@@ -116,14 +119,43 @@ export function LivePage() {
 
         <section className="live-panel live-history" aria-labelledby="live-history">
           <div className="live-history-heading">
-            <h2 id="live-history">Histórico de pitch</h2>
-            <span>Últimos 10 s</span>
+            <h2 id="live-history">Piano roll</h2>
+            <div className="live-history-tools">
+              <label className="live-toggle">
+                <input
+                  type="checkbox"
+                  checked={showNotes}
+                  onChange={(event) => setShowNotes(event.currentTarget.checked)}
+                />
+                Notas
+              </label>
+              <label className="live-zoom">
+                Zoom vertical
+                <select
+                  value={verticalSpan ?? 'all'}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value
+                    setVerticalSpan(value === 'all' ? null : Number(value))
+                  }}
+                >
+                  {VERTICAL_ZOOM_OPTIONS.map((option) => (
+                    <option key={option.label} value={option.semitones ?? 'all'}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span>Últimos 10 s</span>
+            </div>
           </div>
           <LiveChart
             history={live.history}
+            presentation={presentation}
             timeSeconds={live.timeSeconds}
             active={opening || listening}
             maxHz={plotMax}
+            verticalSpan={verticalSpan}
+            showNotes={showNotes}
           />
         </section>
       </div>

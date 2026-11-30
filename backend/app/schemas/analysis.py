@@ -100,6 +100,18 @@ class NoteEventModel(BaseModel):
     def duration_seconds(self) -> float:
         return self.end_seconds - self.start_seconds
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_derived_duration(cls, data: object) -> object:
+        """Aceita de volta o JSON serializado, que inclui ``duration_seconds``.
+
+        A duração é derivada das fronteiras; um valor enviado pelo cliente é
+        ignorado para não competir com o contrato de domínio.
+        """
+        if isinstance(data, dict) and "duration_seconds" in data:
+            return {key: value for key, value in data.items() if key != "duration_seconds"}
+        return data
+
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
         if self.end_seconds <= self.start_seconds:
@@ -184,7 +196,7 @@ class AnalysisResultModel(BaseModel):
         description="Estimativas de F0, incluindo frames sem pitch."
     )
     notes: list[NoteEventModel] = Field(
-        description="Notas segmentadas; vazio enquanto a segmentação não existir."
+        description="Notas musicais estáveis segmentadas a partir dos frames de pitch."
     )
     algorithm: AlgorithmInfoModel = Field(description="Algoritmo e parâmetros utilizados.")
     warnings: list[str] = Field(

@@ -222,39 +222,63 @@ de comparação e avaliar CREPE somente se as métricas não atingirem a meta.
 Detectar F0 quadro a quadro não produz notas: produz um contorno. A segmentação agrupa
 quadros em eventos musicais.
 
-Etapas propostas:
+Etapas implementadas em `backend/app/audio_engine/segmentation.py` (função pura
+`segment_notes`, sem dependência de HTTP, Librosa ou UI):
 
-1. **Filtro de voz/não voz** — descartar quadros com baixa confiança.
-2. **Suavização** — mediana de 3 a 5 quadros para remover outliers.
-3. **Quantização** — arredondar para a nota temperada mais próxima, preservando o desvio
-   em cents para exibição.
-4. **Histerese** — exigir que a nova nota persista por alguns quadros antes de trocar;
-   evita oscilação entre semitons vizinhos.
-5. **Duração mínima** — descartar eventos abaixo de um limiar (proposta: 60–80 ms, a
-   validar).
-6. **Fusão** — unir eventos da mesma nota separados por lacunas curtas.
-7. **Divisão** — separar eventos longos quando há mudança clara e sustentada de altura.
-8. **Confiança** — agregar a confiança dos quadros em um valor por nota.
+1. **Separação em sequências** — frames não vozeados não geram nota. Silêncio,
+   incerteza ou lacuna de captura maior que `max_interruption_seconds` encerra a
+   sequência; interrupções curtas são atravessadas.
+2. **Suavização** — mediana móvel de `smoothing_seconds` reduz jitter de frame sem
+   borrar a transição inteira.
+3. **Estabilidade** — uma janela de `drift_window_seconds` (maior que um período de
+   vibrato) precisa ter deslocamento líquido abaixo de
+   `max_drift_cents_per_second` e dispersão abaixo de `max_spread_cents`. Vibrato
+   passa; um glissando contínuo não vira uma nota estável.
+4. **Núcleos e fusão** — trechos estáveis viram núcleos; núcleos próximos, com centros
+   a menos de `note_change_cents`, são fundidos.
+5. **Atribuição** — cada frame é associado ao núcleo mais próximo dentro do raio de
+   `note_change_cents`; frames de transição não criam notas espúrias.
+6. **Duração mínima** — notas com menos de `min_note_seconds` (ou
+   `min_note_samples` frames) são descartadas.
+7. **Agregação** — a nota usa a mediana das frequências, a média das confianças e
+   preserva o contorno em `pitch_curve_hz`.
 
-Parâmetros de segmentação devem ser registrados junto à análise para permitir
-reprodução do resultado.
+| Parâmetro | Padrão | Papel |
+| --- | --- | --- |
+| `min_note_seconds` | 0,12 s | Duração mínima de uma nota musical. |
+| `min_note_samples` | 3 | Frames mínimos por nota. |
+| `smoothing_seconds` | 0,10 s | Largura da mediana móvel. |
+| `drift_window_seconds` | 0,20 s | Janela de avaliação de estabilidade. |
+| `max_drift_cents_per_second` | 150 | Rejeita glissando contínuo (≥ 2 semitons/s). |
+| `max_spread_cents` | 120 | Dispersão máxima do contorno suavizado. |
+| `note_change_cents` | 100 | Distância mínima entre centros de nota. |
+| `max_interruption_seconds` | 0,06 s | Interrupção curta tolerada sem quebrar a nota. |
+
+Os parâmetros efetivos são gravados em `AnalysisResult.algorithm.parameters` com o
+prefixo `segmentation_`, permitindo reproduzir o resultado.
+
+No monitor ao vivo, `frontend/src/audio/live/noteSegmentation.ts` espelha o mesmo
+algoritmo e os mesmos padrões. A última nota em andamento é marcada como provisória
+até que silêncio, incerteza ou troca de pitch confirmem seu fim; o piano roll a desenha
+com contorno tracejado. O histórico bruto e a curva contínua nunca são alterados.
 
 ## 7. Representação de uma nota musical
 
-Proposta de contrato (a ser implementado em `types` no frontend e `schemas` no backend):
+Contrato implementado em `backend/app/audio_engine/contracts.py` (`NoteEvent`) e
+espelhado em `backend/app/schemas/analysis.py` e `frontend/src/types/analysis.ts`:
 
 ```json
 {
-  "id": "note_0001",
+  "start_seconds": 1.234,
+  "end_seconds": 2.01,
+  "duration_seconds": 0.776,
+  "frequency_hz": 441.2,
   "midi": 69,
   "name": "A",
   "octave": 4,
-  "frequencyHz": 441.2,
   "cents": 4.7,
-  "startSeconds": 1.234,
-  "endSeconds": 2.01,
-  "durationSeconds": 0.776,
-  "confidence": 0.93
+  "confidence": 0.93,
+  "pitch_curve_hz": [440.8, 441.2, 441.5]
 }
 ```
 
@@ -262,13 +286,16 @@ Proposta de contrato (a ser implementado em `types` no frontend e `schemas` no b
 | --- | --- |
 | `midi` | Nota temperada mais próxima (0–127). |
 | `name` / `octave` | Nome científico derivado do MIDI. |
-| `frequencyHz` | Frequência média observada na nota. |
-| `cents` | Desvio médio em relação à nota temperada (−50 a +50). |
-| `startSeconds` / `endSeconds` | Posição no áudio original. |
-| `durationSeconds` | Duração derivada. |
+| `frequency_hz` | Mediana da F0 observada na nota. |
+| `cents` | Desvio em relação à nota temperada (−50 a +50). |
+| `start_seconds` / `end_seconds` | Posição no áudio original. |
+| `duration_seconds` | Duração derivada das fronteiras. |
 | `confidence` | Confiança agregada (0–1). |
+| `pitch_curve_hz` | Contorno preservado dentro da nota (opcional). |
 
-Invariantes: `0 ≤ midi ≤ 127`, `endSeconds > startSeconds`, `durationSeconds > 0`.
+Invariantes: `0 ≤ midi ≤ 127`, `end_seconds > start_seconds`, `duration_seconds > 0`.
+`duration_seconds` é campo derivado: aparece na serialização HTTP, mas é recalculado
+na validação para não competir com o contrato de domínio.
 
 ## 8. Áudio e MIDI
 
@@ -435,11 +462,14 @@ Implementado nesta etapa (Marco 1, parte inicial):
 - Contratos de domínio `PitchFrame`, `NoteEvent`, `AnalysisResult` e metadados
   (`backend/app/audio_engine/contracts.py`), espelhados em Pydantic na borda.
 - Estimador de F0 com `librosa.pyin` (`backend/app/audio_engine/pitch.py`).
+- Segmentação de notas em módulo puro (`backend/app/audio_engine/segmentation.py`),
+  preenchendo `AnalysisResult.notes` e registrando os parâmetros efetivos.
 - Métricas de avaliação (`backend/app/audio_engine/metrics.py`).
 - Ambiente de avaliação reproduzível (`backend/evaluation/`), com manifesto de
   referências, fixtures sintéticas e checagem qualitativa em fala real.
 - Testes com sinais sintéticos de 110, 220, 440 e 880 Hz, silêncio, ruído, estéreo e
   trechos com frequências distintas, além de B5/C6 com `fmax_hz=1200`.
+- Monitor ao vivo com piano roll, notas segmentadas provisórias e retenção de pitch.
 
 Pendências técnicas identificadas na investigação da borda de busca:
 
@@ -450,8 +480,7 @@ Pendências técnicas identificadas na investigação da borda de busca:
 
 Ainda fora do escopo:
 
-- Segmentação de notas e geração de `NoteEvent` a partir do contorno.
-- Suavização temporal e correção de oitava.
-- Piano roll, correção de pitch e resíntese.
+- Correção de oitava e suavização temporal adicional.
+- Correção de pitch, resíntese e exportação MIDI.
 - Separação de fontes e acompanhamento em tempo real.
-- Endpoint HTTP de análise.
+- Persistência e catálogo de análises.

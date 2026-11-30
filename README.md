@@ -187,6 +187,9 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - Contratos de domínio `PitchFrame`, `NoteEvent` e `AnalysisResult`, com schemas Pydantic
   correspondentes.
 - Estimador de F0 com `librosa.pyin`, incluindo downmix de estéreo e frames sem pitch.
+- Segmentação pura de notas (`AnalysisResult.notes`) com parâmetros configuráveis,
+  preservação do contorno e testes sintéticos.
+- Monitor ao vivo com piano roll em Canvas, notas provisórias e retenção de pitch.
 - Métricas de erro em Hz/cents, taxa de vozeamento e erro de oitava.
 - Ambiente reproduzível de avaliação de pitch (`backend/evaluation/`), com fixtures
   sintéticas e checagem qualitativa em fala real.
@@ -197,8 +200,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 ## O que ainda não existe
 
 - Importação de MP3.
-- Segmentação de notas, suavização temporal e mitigação de erro de oitava.
-- Piano roll.
+- Mitigação de erro de oitava e correção de pitch.
 - Exportação de áudio e MIDI.
 - Banco de dados, usuários e persistência.
 - Catálogo de músicas, comparação e pontuação.

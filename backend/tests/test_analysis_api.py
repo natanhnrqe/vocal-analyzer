@@ -57,7 +57,11 @@ def test_analyzes_original_stereo_wav(client: TestClient, tone_wav: bytes) -> No
     assert result.algorithm.parameters["fmin_hz"] == 80
     assert result.algorithm.parameters["fmax_hz"] == 1200
     assert result.algorithm.parameters["hop_length"] == PitchConfig().hop_length
-    assert result.notes == []
+    assert len(result.notes) == 1
+    assert result.notes[0].name == "A"
+    assert result.notes[0].octave == 4
+    assert result.notes[0].midi == 69
+    assert result.notes[0].duration_seconds > 0.2
     frequencies = [frame.frequency_hz for frame in result.pitch_frames if frame.voiced]
     assert frequencies
     assert np.median(frequencies) == pytest.approx(440, rel=0.01)

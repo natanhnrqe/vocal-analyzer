@@ -104,8 +104,9 @@ construtor:
 
 Um frame sem pitch é representado por `voiced=False` e `frequency_hz=None`. Os schemas
 Pydantic (`app/schemas/analysis.py`) repetem as validações na borda e não são usados pelo
-motor. A segmentação de notas ainda não existe: `AnalysisResult.notes` permanece vazio e
-o resultado inclui um aviso explícito.
+motor. A segmentação vive em `app/audio_engine/segmentation.py`, é pura e preenche
+`AnalysisResult.notes` sem alterar o contorno original; os parâmetros efetivos são
+registrados em `algorithm.parameters` com o prefixo `segmentation_`.
 
 ## 5. Comunicação frontend ↔ backend
 
@@ -317,7 +318,6 @@ entra na API e os áudios que avalia ficam fora do controle de versão.
 - Banco de dados, ORM e migrações.
 - Autenticação e usuários.
 - Upload, armazenamento e análise de áudio via HTTP.
-- Segmentação de notas e piano roll.
 - Avaliação em dataset anotado de canto (o ambiente atual usa fixtures e fala real).
 - Catálogo de músicas, comparação e pontuação.
 - Correção vocal e separação de fontes.

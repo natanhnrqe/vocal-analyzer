@@ -234,7 +234,7 @@ class TestConfigValidation:
 
 
 class TestAnalyzePitch:
-    def test_builds_metadata_algorithm_and_warning(self) -> None:
+    def test_builds_metadata_algorithm_and_notes(self) -> None:
         signal = sine_wave(220.0)
 
         result = analyze_pitch(signal, SAMPLE_RATE, analysis_id="analysis-1")
@@ -243,12 +243,18 @@ class TestAnalyzePitch:
         assert result.audio.sample_rate_hz == SAMPLE_RATE
         assert result.audio.duration_seconds == pytest.approx(DURATION_SECONDS)
         assert result.audio.channels == 1
-        assert result.notes == ()
+        assert len(result.notes) == 1
+        assert result.notes[0].name == "A"
+        assert result.notes[0].octave == 3
+        assert result.notes[0].midi == 57
+        assert result.notes[0].start_seconds >= 0.0
+        assert result.notes[0].end_seconds <= result.audio.duration_seconds
         assert result.algorithm.name == ANALYZER_NAME
         assert result.algorithm.version
         assert result.algorithm.parameters["fmin_hz"] == 65.0
         assert result.algorithm.parameters["fmax_hz"] == 1000.0
-        assert any("Segmentação" in warning for warning in result.warnings)
+        assert result.algorithm.parameters["segmentation_min_note_seconds"] > 0
+        assert not any("Segmentação" in warning for warning in result.warnings)
         assert len(result.pitch_frames) > 0
 
     def test_stereo_analysis_reports_original_channel_count(self) -> None:

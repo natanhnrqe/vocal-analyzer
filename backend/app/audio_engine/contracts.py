@@ -116,11 +116,7 @@ class NoteEvent:
     """Confiança agregada da nota em ``[0, 1]``."""
 
     pitch_curve_hz: tuple[float, ...] | None = None
-    """Contorno de F0 dentro da nota, reservado para vibrato/transições.
-
-    Ainda não é populado nesta etapa; existe para evitar perda de informação
-    quando a segmentação for implementada.
-    """
+    """Contorno de F0 dentro da nota, preservado para vibrato e transições."""
 
     def __post_init__(self) -> None:
         _require_non_negative(self.start_seconds, "start_seconds")

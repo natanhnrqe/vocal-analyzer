@@ -52,9 +52,23 @@ export type PitchFrame = {
   confidence: number
 } & ({ voiced: true; frequencyHz: number } | { voiced: false; frequencyHz: null })
 
+export interface NoteEvent {
+  startSeconds: number
+  endSeconds: number
+  durationSeconds: number
+  frequencyHz: number
+  midi: number
+  name: string
+  octave: number
+  cents: number
+  confidence: number
+  pitchCurveHz: number[] | null
+}
+
 export interface PitchAnalysis {
   durationSeconds: number
   frames: PitchFrame[]
+  notes: NoteEvent[]
   algorithm: AnalysisResponse['algorithm']
   warnings: string[]
 }
