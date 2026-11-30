@@ -173,14 +173,15 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 | [08 — Processamento de áudio](docs/08-processamento-de-audio.md) | F0, notas, oitavas, YIN/pYIN/CREPE e pipeline. |
 | [09 — Decisões arquiteturais](docs/09-decisoes-arquiteturais.md) | ADR-001 a ADR-010. |
 | [10 — Avaliação do estimador pYIN](docs/10-avaliacao-pitch.md) | Procedimento e resultados de pitch. |
+| [12 — Exportação MIDI](docs/12-exportacao-midi.md) | Conversão de notas, API, ticks e limitações. |
 
 ## O que já existe
 
 - Monorepositório com frontend, backend, docs e pasta do desktop.
 - Laboratório React/TypeScript/Vite com captura PCM, importação e reprodução de WAV.
 - Cliente HTTP tipado, com timeout e contrato de erro.
-- API FastAPI com `GET /`, `GET /health`, `GET /analysis/pitch/config` e
-  `POST /analysis/pitch`.
+- API FastAPI com `GET /`, `GET /health`, `GET /analysis/pitch/config`,
+  `POST /analysis/pitch` e `POST /analysis/midi`.
 - CORS restrito às origens locais do frontend.
 - Contrato de erro padronizado.
 - Conversão pura frequência ↔ MIDI ↔ nota, com testes.
@@ -190,6 +191,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - Segmentação pura de notas (`AnalysisResult.notes`) com parâmetros configuráveis,
   preservação do contorno e testes sintéticos.
 - Monitor ao vivo com piano roll em Canvas, notas provisórias e retenção de pitch.
+- Exportação MIDI das notas segmentadas, sem quantização e sem reenviar o áudio.
 - Métricas de erro em Hz/cents, taxa de vozeamento e erro de oitava.
 - Ambiente reproduzível de avaliação de pitch (`backend/evaluation/`), com fixtures
   sintéticas e checagem qualitativa em fala real.
@@ -201,7 +203,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 
 - Importação de MP3.
 - Mitigação de erro de oitava e correção de pitch.
-- Exportação de áudio e MIDI.
+- Exportação do áudio original.
 - Banco de dados, usuários e persistência.
 - Catálogo de músicas, comparação e pontuação.
 - Correção vocal e separação de fontes.

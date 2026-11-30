@@ -310,6 +310,20 @@ na validação para não competir com o contrato de domínio.
 O piano roll exibe o resultado da análise, que é conceitualmente MIDI. O áudio original
 permanece separado. Exportar MIDI **não** exporta a voz: exporta a transcrição.
 
+### 8.1 Exportação MIDI implementada
+
+`backend/app/audio_engine/midi_export.py` recebe `NoteEvent` e gera um arquivo MIDI tipo 0
+com uma track de voz. A configuração padrão usa `ticks_per_beat=480` e `tempo_bpm=120`,
+isto é, 960 ticks por segundo (≈1,04 ms de resolução). Os segundos são convertidos para
+ticks com arredondamento apenas na resolução do arquivo; não há quantização para
+compassos, escala ou tonalidade, e o número MIDI detectado é preservado.
+
+Eventos no mesmo tick são ordenados com Note Off antes de Note On. Quando duas notas do
+mesmo número MIDI se sobrepõem, a anterior é encurtada até o início da seguinte, pois um
+Note Off não pode encerrar a nota nova. O endpoint `POST /analysis/midi` recebe as notas já
+analisadas (sem reenviar o áudio) e devolve o `.mid` em memória. Detalhes em
+[12-exportacao-midi.md](12-exportacao-midi.md).
+
 ## 9. Pipeline proposto
 
 ```mermaid
@@ -470,6 +484,8 @@ Implementado nesta etapa (Marco 1, parte inicial):
 - Testes com sinais sintéticos de 110, 220, 440 e 880 Hz, silêncio, ruído, estéreo e
   trechos com frequências distintas, além de B5/C6 com `fmax_hz=1200`.
 - Monitor ao vivo com piano roll, notas segmentadas provisórias e retenção de pitch.
+- Exportação MIDI das notas segmentadas (`backend/app/audio_engine/midi_export.py`), sem
+  quantização e sem reenviar o áudio, exposta em `POST /analysis/midi`.
 
 Pendências técnicas identificadas na investigação da borda de busca:
 
@@ -481,6 +497,6 @@ Pendências técnicas identificadas na investigação da borda de busca:
 Ainda fora do escopo:
 
 - Correção de oitava e suavização temporal adicional.
-- Correção de pitch, resíntese e exportação MIDI.
+- Correção de pitch e resíntese.
 - Separação de fontes e acompanhamento em tempo real.
 - Persistência e catálogo de análises.

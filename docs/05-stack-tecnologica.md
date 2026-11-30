@@ -59,6 +59,7 @@
 | Librosa | 0.11.0 | Análise musical, STFT, pitch e features. |
 | SoundFile | 0.13.1 | Leitura/escrita de WAV, FLAC, OGG e MP3 via libsndfile 1.2.2. |
 | imageio-ffmpeg | 0.8.2 | Binário do FFmpeg para M4A/AAC e fallback de MP3/OGG. |
+| mido | 1.3.3 | Geração e leitura de arquivos MIDI padrão. |
 | pytest | 8.4.2 | Testes automatizados. |
 | httpx2 | 2.16.2 | Cliente HTTP usado pelo `TestClient` do Starlette. |
 | Ruff | 0.17.6 | Lint e formatação Python. |

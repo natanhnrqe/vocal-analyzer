@@ -38,7 +38,7 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
 | RF-09 | Exibir as notas em um piano roll com eixo de tempo e eixo de altura. | Essencial | Planejado |
 | RF-10 | Exibir, para cada nota, nome, oitava, frequência média e duração. | Essencial | Planejado |
 | RF-11 | Exportar a gravação original no formato de áudio de origem. | Importante | Planejado |
-| RF-12 | Exportar a transcrição das notas detectadas em arquivo MIDI. | Importante | Planejado |
+| RF-12 | Exportar a transcrição das notas detectadas em arquivo MIDI. | Importante | Implementado |
 | RF-13 | Atualizar a visualização durante a gravação, como base para o acompanhamento em tempo real. | Desejável | Planejado |
 
 ### Critérios de aceitação relevantes

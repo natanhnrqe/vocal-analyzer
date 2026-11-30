@@ -78,6 +78,7 @@ backend/app/
 ├── audio_engine/         # DSP e teoria musical (sem HTTP)
 │   ├── contracts.py      # PitchFrame, NoteEvent, AnalysisResult (dataclasses)
 │   ├── metrics.py        # Erros em Hz/cents, vozeamento, erro de oitava
+│   ├── midi_export.py    # Notas segmentadas → arquivo MIDI padrão
 │   ├── notes.py          # Frequência ↔ MIDI ↔ nome/cents
 │   └── pitch.py          # Estimador de F0 com librosa.pyin
 └── main.py               # Fábrica da aplicação
@@ -128,16 +129,19 @@ O frontend lê `VITE_API_BASE_URL` (padrão `http://localhost:8000`). O backend 
 src/services/api/
 ├── client.ts   # fetch + timeout + tradução de erros
 ├── health.ts   # GET /health
+├── midi.ts     # POST /analysis/midi (download binário)
+├── pitch.ts    # GET /analysis/pitch/config e POST /analysis/pitch
 └── index.ts    # superfície pública do módulo
 ```
 
-Toda chamada passa por `apiRequest`, que:
+Toda chamada passa por `apiRequest` (JSON) ou `apiDownload` (binário), que:
 
-- aplica a base URL configurada;
-- adiciona `Accept: application/json`;
-- aborta após 10 s;
-- converte falhas de rede e timeout em `ApiError`;
-- respeita o envelope de erro do backend.
+- aplicam a base URL configurada;
+- adicionam `Accept` adequado ao tipo da resposta;
+- abortam após o timeout do serviço;
+- convertem falhas de rede e timeout em `ApiError`;
+- respeitam o envelope de erro do backend.
+- `apiDownload` também lê o nome sugerido em `Content-Disposition`.
 
 ### 5.3 Contrato de erro
 
@@ -162,6 +166,9 @@ ser estáveis e documentados.
 | GET | `/docs` | Swagger UI. |
 | GET | `/redoc` | ReDoc. |
 | GET | `/openapi.json` | Especificação OpenAPI. |
+| GET | `/analysis/pitch/config` | Padrões do pYIN e limites do laboratório. |
+| POST | `/analysis/pitch` | Analisa um áudio e devolve frames, notas e parâmetros. |
+| POST | `/analysis/midi` | Recebe as notas já analisadas e devolve um arquivo `.mid`. |
 
 ### 5.5 Endpoints futuros (não implementados)
 
@@ -169,12 +176,11 @@ Planejados para o Marco 1, **ainda inexistentes**:
 
 | Método | Rota (proposta) | Uso |
 | --- | --- | --- |
-| POST | `/api/analyses` | Enviar áudio e iniciar análise. |
+| POST | `/api/analyses` | Enviar áudio e iniciar uma análise persistida. |
 | GET | `/api/analyses/{id}` | Consultar status e resultado. |
-| GET | `/api/analyses/{id}/midi` | Baixar transcrição MIDI. |
 
-Esses contratos só devem ser implementados junto com o fluxo correspondente. Nenhum
-endpoint fictício foi criado no código.
+Esses contratos só devem ser implementados junto com persistência e fluxo assíncrono.
+A exportação MIDI atual é síncrona e parte das notas já presentes no frontend.
 
 ## 6. Fluxo de gravação ao vivo
 

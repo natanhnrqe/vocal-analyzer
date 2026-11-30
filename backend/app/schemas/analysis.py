@@ -143,6 +143,20 @@ class NoteEventModel(BaseModel):
             pitch_curve_hz=list(note.pitch_curve_hz) if note.pitch_curve_hz else None,
         )
 
+    def to_domain(self) -> NoteEvent:
+        """Reconstrói o contrato de domínio a partir de um payload validado."""
+        return NoteEvent(
+            start_seconds=self.start_seconds,
+            end_seconds=self.end_seconds,
+            frequency_hz=self.frequency_hz,
+            midi=self.midi,
+            name=self.name,
+            octave=self.octave,
+            cents=self.cents,
+            confidence=self.confidence,
+            pitch_curve_hz=tuple(self.pitch_curve_hz) if self.pitch_curve_hz else None,
+        )
+
 
 class AudioMetadataModel(BaseModel):
     """Metadados básicos do áudio analisado."""

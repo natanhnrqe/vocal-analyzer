@@ -82,9 +82,46 @@ duração, reamostra para 22.050 Hz e chama o pYIN. M4A/AAC usam o FFmpeg fornec
 pelo pacote `imageio-ffmpeg`; WAV, FLAC, OGG e MP3 usam o SoundFile/libsndfile.
 Consulte [docs/11-importacao-de-audio.md](../docs/11-importacao-de-audio.md) para
 formatos, limites e limitações.
-A resposta usa `AnalysisResultModel` e inclui metadados, frames de pitch,
-parâmetros efetivos, avisos e `notes: []`. Frames sem vozeamento têm
-`voiced: false` e `frequency_hz: null`. As falhas usam o contrato de erro da API.
+A resposta usa `AnalysisResultModel` e inclui metadados, frames de pitch, notas
+segmentadas, parâmetros efetivos e avisos. Frames sem vozeamento têm `voiced: false` e
+`frequency_hz: null`. As falhas usam o contrato de erro da API.
+
+## Exportação MIDI
+
+`POST /analysis/midi` recebe as notas de uma análise já realizada, sem reenviar o áudio,
+e devolve um arquivo MIDI tipo 0 (`audio/midi`) para download.
+
+```powershell
+curl.exe --fail-with-body -H "Content-Type: application/json" --data-binary "@notas.json" "http://localhost:8000/analysis/midi" --output voz.mid
+```
+
+O corpo usa os campos de `NoteEventModel`:
+
+```json
+{
+  "notes": [
+    {
+      "start_seconds": 0.0,
+      "end_seconds": 0.5,
+      "frequency_hz": 261.63,
+      "midi": 60,
+      "name": "C",
+      "octave": 4,
+      "cents": 0.0,
+      "confidence": 0.8,
+      "pitch_curve_hz": null
+    }
+  ],
+  "filename": "voz.mp3"
+}
+```
+
+O arquivo é gerado em memória com `mido`, em 480 ticks por batida e 120 BPM (960 ticks por
+segundo, ≈1,04 ms de resolução). Não há quantização, correção de pitch, escolha de escala
+ou tonalidade. O nome do `.mid` deriva de `filename`, é reduzido a ASCII seguro e usa
+`vocal-analyzer.mid` como fallback. Erros de validação usam `validation_error`; falhas do
+exportador usam `invalid_midi_export`. Consulte
+[docs/12-exportacao-midi.md](../docs/12-exportacao-midi.md).
 
 ## Avaliação de pitch
 

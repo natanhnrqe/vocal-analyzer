@@ -27,6 +27,17 @@ A captura usa PCM mono de 16 bits na taxa de amostragem do navegador. O navegado
 precisa conseguir reproduzir o WAV importado. O player e o envio usam o mesmo
 arquivo. Consulte na interface os limites de duração e tamanho.
 
+## Exportação MIDI
+
+Depois de analisar um áudio, se a segmentação encontrar notas, o painel de resultados
+mostra **Exportar MIDI**. A ação envia somente as notas já analisadas para
+`POST /analysis/midi`, baixa o `.mid` com nome derivado do áudio original e desabilita o
+botão durante a requisição. Não é preciso configurar BPM, tonalidade ou quantização; o
+arquivo preserva o timing detectado na resolução MIDI.
+
+O botão não aparece quando a análise não contém notas. Erros da API são exibidos no
+próprio painel. O download usa um Blob temporário e revoga a URL ao final.
+
 ## Monitor ao vivo
 
 Abra [Ao vivo](http://localhost:5173/#live), selecione a faixa e clique em
@@ -62,7 +73,7 @@ vale para a próxima sessão de captura.
 | `pnpm dev`          | Dev server com HMR.                        |
 | `pnpm build`        | Typecheck + build de produção em `dist/`.  |
 | `pnpm preview`      | Servir o build em <http://localhost:4173>. |
-| `pnpm test`         | Testar WAV e o pipeline ao vivo com Node.  |
+| `pnpm test`         | Testar WAV, MIDI e o pipeline ao vivo.     |
 | `pnpm lint`         | Lint com oxlint.                           |
 | `pnpm lint:fix`     | Lint com correções automáticas.            |
 | `pnpm typecheck`    | Verificação de tipos com TypeScript.       |

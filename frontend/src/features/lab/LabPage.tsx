@@ -193,7 +193,12 @@ export function LabPage() {
             </p>
           )}
         </form>
-        <PitchResults analysis={analysis} referenceHz={referenceHz} analyzing={analyzing} />
+        <PitchResults
+          analysis={analysis}
+          referenceHz={referenceHz}
+          analyzing={analyzing}
+          audioName={audio?.name ?? null}
+        />
       </div>
     </main>
   )

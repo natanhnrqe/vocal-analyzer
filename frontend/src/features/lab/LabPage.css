@@ -190,6 +190,20 @@
   font-size: 0.875rem;
 }
 
+.lab-message-positive {
+  border-color: var(--color-positive);
+  color: var(--color-positive);
+}
+
+.lab-midi-export {
+  display: grid;
+  gap: 6px;
+}
+
+.lab-midi-export .lab-message {
+  margin: 0;
+}
+
 .lab-field-error {
   color: var(--color-negative);
 }

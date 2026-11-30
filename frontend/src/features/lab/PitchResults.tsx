@@ -1,5 +1,6 @@
 import type { PitchAnalysis } from '../../types/analysis'
 import { formatCents, formatNumber } from './format'
+import { MidiExport } from './MidiExport'
 import { PitchGraph } from './PitchGraph'
 import { centsFromReference, summarizePitch } from './pitchSummary'
 
@@ -7,9 +8,10 @@ interface PitchResultsProps {
   analysis: PitchAnalysis | null
   referenceHz: number | null
   analyzing: boolean
+  audioName: string | null
 }
 
-export function PitchResults({ analysis, referenceHz, analyzing }: PitchResultsProps) {
+export function PitchResults({ analysis, referenceHz, analyzing, audioName }: PitchResultsProps) {
   const summary = analysis ? summarizePitch(analysis.frames) : null
   const frequency = summary?.frequencyHz ?? null
   const comparison =
@@ -85,6 +87,7 @@ export function PitchResults({ analysis, referenceHz, analyzing }: PitchResultsP
               Faixa analisada {String(analysis.algorithm.parameters.fmin_hz)}–
               {String(analysis.algorithm.parameters.fmax_hz)} Hz
             </p>
+            <MidiExport notes={analysis.notes} audioName={audioName} />
           </>
         ) : (
           <p className="lab-empty">

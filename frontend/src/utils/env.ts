@@ -9,7 +9,8 @@ const DEFAULT_API_BASE_URL = 'http://localhost:8000'
  * facilita a troca de origem ao empacotar a versão desktop.
  */
 export function getApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL?.trim()
+  const env = import.meta.env as { VITE_API_BASE_URL?: string } | undefined
+  const configured = env?.VITE_API_BASE_URL?.trim()
 
   if (!configured) {
     return DEFAULT_API_BASE_URL

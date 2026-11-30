@@ -1,5 +1,5 @@
 import type { ApiErrorBody } from '../../types/api'
-import { getApiBaseUrl } from '../../utils/env'
+import { getApiBaseUrl } from '../../utils/env.ts'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -14,6 +14,11 @@ export class ApiError extends Error {
     this.status = status
     this.code = code
   }
+}
+
+export interface DownloadedFile {
+  blob: Blob
+  filename: string | null
 }
 
 function isApiErrorBody(value: unknown): value is ApiErrorBody {
@@ -51,17 +56,31 @@ async function toApiError(response: Response): Promise<ApiError> {
   )
 }
 
-/**
- * Executa uma requisição JSON contra a API.
- *
- * Centraliza base URL, timeout, cabeçalhos e tradução de erros para que os
- * serviços de domínio (health, áudio, análise) fiquem triviais.
- */
-export async function apiRequest<T>(
+/** Extrai o nome sugerido pelo servidor em Content-Disposition. */
+export function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null
+
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1])
+    } catch {
+      return encoded[1]
+    }
+  }
+
+  const quoted = /filename="([^"]+)"/i.exec(header)
+  if (quoted) return quoted[1]
+
+  const plain = /filename=([^;]+)/i.exec(header)
+  return plain ? plain[1].trim() : null
+}
+
+async function performRequest(
   path: string,
-  init: RequestInit = {},
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-): Promise<T> {
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
   const headers = new Headers(init.headers)
@@ -81,11 +100,7 @@ export async function apiRequest<T>(
       throw await toApiError(response)
     }
 
-    if (response.status === 204) {
-      return undefined as T
-    }
-
-    return (await response.json()) as T
+    return response
   } catch (error) {
     if (error instanceof ApiError) {
       throw error
@@ -106,5 +121,47 @@ export async function apiRequest<T>(
     )
   } finally {
     clearTimeout(timeoutId)
+  }
+}
+
+/**
+ * Executa uma requisição JSON contra a API.
+ *
+ * Centraliza base URL, timeout, cabeçalhos e tradução de erros para que os
+ * serviços de domínio (health, áudio, análise) fiquem triviais.
+ */
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
+  const response = await performRequest(path, init, timeoutMs)
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiError(
+      'A API respondeu com um corpo inválido.',
+      response.status,
+      'invalid_response',
+    )
+  }
+}
+
+/** Baixa um arquivo binário e devolve o nome sugerido pelo servidor. */
+export async function apiDownload(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<DownloadedFile> {
+  const response = await performRequest(path, init, timeoutMs)
+
+  return {
+    blob: await response.blob(),
+    filename: filenameFromDisposition(response.headers.get('Content-Disposition')),
   }
 }
