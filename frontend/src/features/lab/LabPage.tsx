@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { importWav, type LabAudio } from '../../audio/wav'
+import { importAudio, type LabAudio } from '../../audio/wav'
 import { StatusBadge } from '../../components/StatusBadge'
 import { useMicrophone } from '../../hooks/useMicrophone'
 import { getPitchConfig, requestPitchAnalysis } from '../../services/api/pitch'
@@ -70,9 +70,10 @@ export function LabPage() {
   async function loadAudio(file: File) {
     if (!limits || busy) return
     setError(null)
+    setAnalysis(null)
     setImporting(true)
     try {
-      replaceAudio(await importWav(file, limits))
+      replaceAudio(await importAudio(file, limits))
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -113,7 +114,7 @@ export function LabPage() {
   if (analysis) status = 'Análise concluída'
   else if (audio) status = 'Áudio pronto'
   if (error || configError) status = 'Erro'
-  if (importing) status = 'Validando WAV'
+  if (importing) status = 'Validando áudio'
   if (analyzing) status = 'Analisando'
   if (microphone.state === 'opening') status = 'Solicitando microfone'
   if (microphone.state === 'recording') status = 'Gravando'

@@ -29,7 +29,7 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
 | --- | --- | --- | --- |
 | RF-01 | Solicitar permissão de microfone e permitir selecionar o dispositivo de entrada. | Essencial | Planejado |
 | RF-02 | Gravar a voz do usuário e reproduzir a gravação imediatamente após o término. | Essencial | Planejado |
-| RF-03 | Importar arquivos de áudio nos formatos WAV e MP3. | Essencial | Planejado |
+| RF-03 | Importar arquivos de áudio nos formatos WAV, MP3, FLAC, OGG e M4A/AAC. | Essencial | Implementado |
 | RF-04 | Reproduzir arquivos importados com controles de play, pause, parada e posicionamento. | Essencial | Planejado |
 | RF-05 | Detectar a frequência fundamental (F0) do sinal vocal em quadros curtos. | Essencial | Em andamento |
 | RF-06 | Converter frequências detectadas em notas musicais, incluindo nome, oitava e desvio em cents. | Essencial | Implementado |

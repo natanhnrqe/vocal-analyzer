@@ -57,7 +57,8 @@
 | NumPy | 2.5.5 | Operações numéricas e arrays de áudio. |
 | SciPy | 1.18.1 | Filtros e processamento de sinais. |
 | Librosa | 0.11.0 | Análise musical, STFT, pitch e features. |
-| SoundFile | 0.13.1 | Leitura/escrita de WAV/FLAC via libsndfile. |
+| SoundFile | 0.13.1 | Leitura/escrita de WAV, FLAC, OGG e MP3 via libsndfile 1.2.2. |
+| imageio-ffmpeg | 0.8.2 | Binário do FFmpeg para M4A/AAC e fallback de MP3/OGG. |
 | pytest | 8.4.2 | Testes automatizados. |
 | httpx2 | 2.16.2 | Cliente HTTP usado pelo `TestClient` do Starlette. |
 | Ruff | 0.17.6 | Lint e formatação Python. |
@@ -79,10 +80,11 @@
 - **Librosa** fornece STFT, mel, onset detection, `pyin` e utilitários musicais.
 - **NumPy** é a base de arrays e operações vetorizadas.
 - **SciPy** complementa com filtros, interpolação e processamento de sinais.
-- **SoundFile** lê e escreve áudio com precisão, sem depender de ffmpeg para WAV.
-
-> MP3 no backend dependerá de decodificação adicional (por exemplo, `audioread`/ffmpeg ou
-> decodificação no navegador). Essa decisão será tomada no Marco 1.
+- **SoundFile** lê e escreve áudio com precisão, sem depender de ffmpeg para WAV, FLAC,
+  OGG e MP3.
+- **imageio-ffmpeg** fornece um binário portátil do FFmpeg para M4A/AAC e para os casos
+  em que o libsndfile não decodifica um codec OGG/MP3. A conversão continua em memória e
+  não exige um FFmpeg global no `PATH`.
 
 ## 4. Tecnologias planejadas (não instaladas)
 

@@ -15,7 +15,7 @@ export function getPitchConfig(): Promise<PitchAnalysisConfig> {
 }
 
 export async function requestPitchAnalysis(
-  wav: Blob,
+  audio: Blob,
   parameters: PitchParameters,
 ): Promise<PitchAnalysis> {
   const query = new URLSearchParams({
@@ -24,7 +24,11 @@ export async function requestPitchAnalysis(
   })
   const response = await apiRequest<AnalysisResponse>(
     PITCH_PATH + '?' + query,
-    { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': audio.type || 'application/octet-stream' },
+      body: audio,
+    },
     ANALYSIS_TIMEOUT_MS,
   )
   return toPitchAnalysis(response)

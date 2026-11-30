@@ -14,7 +14,7 @@ function App() {
     <>
       <nav className="app-modes" aria-label="Modos de análise">
         <a href="#lab" aria-current={!live ? 'page' : undefined}>
-          Laboratório WAV
+          Laboratório de áudio
         </a>
         <a href="#live" aria-current={live ? 'page' : undefined}>
           Ao vivo

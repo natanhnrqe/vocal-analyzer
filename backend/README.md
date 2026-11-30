@@ -68,15 +68,20 @@ backend/
 `GET /analysis/pitch/config` publica os padrões de `PitchConfig`, as opções de
 `fmax_hz` e os limites de entrada do laboratório.
 
-`POST /analysis/pitch` recebe os bytes de um WAV mono ou estéreo como corpo
-`audio/wav`. Os parâmetros opcionais na URL são `fmin_hz` (padrão 65) e
-`fmax_hz` (1000 por padrão ou 1200). O limite de entrada é 16 MiB e 30 segundos.
+`POST /analysis/pitch` recebe WAV, MP3, FLAC, OGG ou M4A/AAC mono ou estéreo. O
+formato é identificado pelo conteúdo, não pela extensão ou pelo `Content-Type`.
+Os parâmetros opcionais na URL são `fmin_hz` (padrão 65) e `fmax_hz` (1000 por
+padrão ou 1200). O limite de entrada é 16 MiB e 30 segundos.
 
 ```powershell
-curl.exe --fail-with-body -H "Content-Type: audio/wav" --data-binary "@voz.wav" "http://localhost:8000/analysis/pitch?fmax_hz=1200"
+curl.exe --fail-with-body -H "Content-Type: audio/mpeg" --data-binary "@voz.mp3" "http://localhost:8000/analysis/pitch?fmax_hz=1200"
 ```
 
-A rota encaminha o WAV ao serviço, que o prepara a 22.050 Hz e chama o pYIN.
+A rota encaminha o áudio ao serviço, que o decodifica em memória, valida canais e
+duração, reamostra para 22.050 Hz e chama o pYIN. M4A/AAC usam o FFmpeg fornecido
+pelo pacote `imageio-ffmpeg`; WAV, FLAC, OGG e MP3 usam o SoundFile/libsndfile.
+Consulte [docs/11-importacao-de-audio.md](../docs/11-importacao-de-audio.md) para
+formatos, limites e limitações.
 A resposta usa `AnalysisResultModel` e inclui metadados, frames de pitch,
 parâmetros efetivos, avisos e `notes: []`. Frames sem vozeamento têm
 `voiced: false` e `frequency_hz: null`. As falhas usam o contrato de erro da API.

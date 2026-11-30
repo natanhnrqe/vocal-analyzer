@@ -14,7 +14,7 @@ from app.services.pitch_analysis import (
     FMAX_OPTIONS_HZ,
     MAX_AUDIO_BYTES,
     MAX_DURATION_SECONDS,
-    analyze_wav,
+    analyze_audio,
 )
 
 router = APIRouter(prefix="/analysis/pitch", tags=["análise"])
@@ -32,14 +32,28 @@ async def pitch_analysis_config() -> PitchAnalysisConfigModel:
     )
 
 
+_AUDIO_CONTENT_TYPES = (
+    "audio/wav",
+    "audio/mpeg",
+    "audio/flac",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/aac",
+    "application/octet-stream",
+)
+
+
 @router.post(
     "",
-    summary="Estima a frequência fundamental de um WAV com pYIN",
+    summary="Estima a frequência fundamental de um arquivo de áudio com pYIN",
     responses={status: {"model": ErrorResponse} for status in (400, 413, 422, 500)},
     openapi_extra={
         "requestBody": {
             "required": True,
-            "content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}},
+            "content": {
+                content_type: {"schema": {"type": "string", "format": "binary"}}
+                for content_type in _AUDIO_CONTENT_TYPES
+            },
         },
     },
 )
@@ -52,13 +66,13 @@ async def pitch_analysis(
         async for chunk in request.stream():
             if audio.tell() + len(chunk) > MAX_AUDIO_BYTES:
                 raise AppError(
-                    "O WAV ultrapassa o tamanho máximo permitido.",
+                    "O áudio ultrapassa o tamanho máximo permitido.",
                     code="audio_too_large",
                     status_code=413,
                 )
             audio.write(chunk)
         if audio.tell() == 0:
-            raise AppError("Envie um arquivo WAV com áudio.", code="empty_audio")
+            raise AppError("Envie um arquivo de áudio.", code="empty_audio")
         audio.seek(0)
-        result = await run_in_threadpool(analyze_wav, audio, fmin_hz=fmin_hz, fmax_hz=fmax_hz)
+        result = await run_in_threadpool(analyze_audio, audio, fmin_hz=fmin_hz, fmax_hz=fmax_hz)
     return AnalysisResultModel.from_domain(result)

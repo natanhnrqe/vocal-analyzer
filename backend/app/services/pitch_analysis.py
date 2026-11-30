@@ -1,18 +1,18 @@
-"""Caso de uso de análise de pitch de um WAV."""
+"""Caso de uso de análise de pitch de um arquivo de áudio."""
 
 from dataclasses import replace
 from typing import BinaryIO
 
 from librosa.util.exceptions import ParameterError
 
-from app.audio_engine.contracts import AnalysisResult
-from app.audio_engine.pitch import PitchConfig, analyze_pitch
-from app.audio_engine.wav import (
+from app.audio_engine.audio import (
     DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
     AudioDurationError,
     AudioLoadError,
-    load_wav,
+    load_audio,
 )
+from app.audio_engine.contracts import AnalysisResult
+from app.audio_engine.pitch import PitchConfig, analyze_pitch
 from app.core.errors import AppError
 
 DEFAULT_PITCH_CONFIG = PitchConfig()
@@ -21,7 +21,7 @@ MAX_AUDIO_BYTES = 16 * 1024 * 1024
 MAX_DURATION_SECONDS = 30
 
 
-def analyze_wav(
+def analyze_audio(
     source: BinaryIO,
     *,
     fmin_hz: float | None = None,
@@ -40,7 +40,7 @@ def analyze_wav(
         raise AppError(str(error), code="invalid_pitch_parameters", status_code=422) from error
 
     try:
-        audio = load_wav(
+        audio = load_audio(
             source,
             DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
             max_duration_seconds=MAX_DURATION_SECONDS,

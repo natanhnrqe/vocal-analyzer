@@ -9,7 +9,7 @@ const milestones = [
     step: 'Marco 1',
     title: 'Analisador vocal',
     description:
-      'Gravação pelo microfone, importação de WAV/MP3, detecção de F0, identificação de notas e oitavas e piano roll.',
+      'Gravação pelo microfone, importação de WAV/MP3/FLAC/OGG/M4A, detecção de F0, identificação de notas e oitavas e piano roll.',
     status: 'Próximo',
   },
   {

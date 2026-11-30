@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { AudioLimits, LabAudio } from '../../audio/wav'
+import { AUDIO_ACCEPT, type AudioLimits, type LabAudio } from '../../audio/wav'
 import type { useMicrophone } from '../../hooks/useMicrophone'
 import { formatNumber } from './format'
 
@@ -32,7 +32,9 @@ function AudioPreview({ audio }: { audio: LabAudio }) {
     <div className="lab-audio-preview">
       <div className="lab-audio-details">
         <strong>{audio.name}</strong>
-        <span>{formatNumber(audio.durationSeconds)} s</span>
+        <span>
+          {audio.format} · {formatNumber(audio.durationSeconds)} s
+        </span>
       </div>
       <audio ref={player} controls preload="metadata" aria-label="Reproduzir áudio" />
     </div>
@@ -79,13 +81,13 @@ export function AudioPanel({
           disabled={!available}
           onClick={() => filePicker.current?.click()}
         >
-          Importar WAV
+          Importar áudio
         </button>
         <input
           ref={filePicker}
           type="file"
-          accept=".wav,.wave,audio/wav,audio/x-wav,audio/wave"
-          aria-label="Selecionar arquivo WAV"
+          accept={AUDIO_ACCEPT}
+          aria-label="Selecionar arquivo de áudio"
           disabled={!available}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0]
@@ -105,7 +107,8 @@ export function AudioPanel({
       )}
       {limits && (
         <p className="lab-hint">
-          WAV mono ou estéreo · Até {limits.maxSeconds} s e {limits.maxBytes / 1024 ** 2} MiB
+          WAV, MP3, FLAC, OGG ou M4A/AAC · mono ou estéreo · Até {limits.maxSeconds} s e{' '}
+          {limits.maxBytes / 1024 ** 2} MiB
         </p>
       )}
     </section>
