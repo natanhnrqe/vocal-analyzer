@@ -7,4 +7,5 @@
   importação e codifica as amostras gravadas em WAV PCM de 16 bits.
 
 O hook `useMicrophone` adapta a captura para a interface React. A reprodução usa
-o leitor de áudio do navegador e o envio passa por `src/services/api/`.
+o leitor de áudio do navegador e o envio passa por `src/services/api/`. O download do
+áudio original reutiliza o Blob de `LabAudio` sem recriar o arquivo.

@@ -195,11 +195,13 @@
   color: var(--color-positive);
 }
 
+.lab-audio-export,
 .lab-midi-export {
   display: grid;
   gap: 6px;
 }
 
+.lab-audio-export .lab-message,
 .lab-midi-export .lab-message {
   margin: 0;
 }

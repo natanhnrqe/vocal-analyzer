@@ -3,9 +3,10 @@
 > Análise vocal e aprendizado musical: da gravação de voz ao piano roll.
 
 **Estado atual: Marco 1 em andamento.** O Vocal Analyzer Lab grava pelo microfone
-ou importa WAV e exibe a curva de frequência fundamental (F0) estimada pelo pYIN.
-Uma nota ou frequência de referência permite comparar a afinação. O backend também
-mantém um ambiente de avaliação reproduzível.
+ou importa WAV, MP3, FLAC, OGG e M4A/AAC, exibe a curva de frequência fundamental (F0)
+estimada pelo pYIN e permite baixar o áudio original e as notas em MIDI. Uma nota ou
+frequência de referência permite comparar a afinação. O backend também mantém um
+ambiente de avaliação reproduzível.
 
 ## O problema
 
@@ -174,11 +175,12 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 | [09 — Decisões arquiteturais](docs/09-decisoes-arquiteturais.md) | ADR-001 a ADR-010. |
 | [10 — Avaliação do estimador pYIN](docs/10-avaliacao-pitch.md) | Procedimento e resultados de pitch. |
 | [12 — Exportação MIDI](docs/12-exportacao-midi.md) | Conversão de notas, API, ticks e limitações. |
+| [13 — Exportação do áudio original](docs/13-exportacao-de-audio.md) | Download sem conversão, formato e garantias. |
 
 ## O que já existe
 
 - Monorepositório com frontend, backend, docs e pasta do desktop.
-- Laboratório React/TypeScript/Vite com captura PCM, importação e reprodução de WAV.
+- Laboratório React/TypeScript/Vite com captura PCM, importação e reprodução de áudio.
 - Cliente HTTP tipado, com timeout e contrato de erro.
 - API FastAPI com `GET /`, `GET /health`, `GET /analysis/pitch/config`,
   `POST /analysis/pitch` e `POST /analysis/midi`.
@@ -191,6 +193,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - Segmentação pura de notas (`AnalysisResult.notes`) com parâmetros configuráveis,
   preservação do contorno e testes sintéticos.
 - Monitor ao vivo com piano roll em Canvas, notas provisórias e retenção de pitch.
+- Download do áudio original, preservando bytes, nome, formato, taxa e canais.
 - Exportação MIDI das notas segmentadas, sem quantização e sem reenviar o áudio.
 - Métricas de erro em Hz/cents, taxa de vozeamento e erro de oitava.
 - Ambiente reproduzível de avaliação de pitch (`backend/evaluation/`), com fixtures
@@ -201,9 +204,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 
 ## O que ainda não existe
 
-- Importação de MP3.
 - Mitigação de erro de oitava e correção de pitch.
-- Exportação do áudio original.
 - Banco de dados, usuários e persistência.
 - Catálogo de músicas, comparação e pontuação.
 - Correção vocal e separação de fontes.

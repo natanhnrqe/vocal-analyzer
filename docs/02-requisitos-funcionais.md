@@ -37,7 +37,7 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
 | RF-08 | Segmentar as notas detectadas, determinando início, término e duração. | Essencial | Planejado |
 | RF-09 | Exibir as notas em um piano roll com eixo de tempo e eixo de altura. | Essencial | Planejado |
 | RF-10 | Exibir, para cada nota, nome, oitava, frequência média e duração. | Essencial | Planejado |
-| RF-11 | Exportar a gravação original no formato de áudio de origem. | Importante | Planejado |
+| RF-11 | Exportar a gravação original no formato de áudio de origem. | Importante | Implementado |
 | RF-12 | Exportar a transcrição das notas detectadas em arquivo MIDI. | Importante | Implementado |
 | RF-13 | Atualizar a visualização durante a gravação, como base para o acompanhamento em tempo real. | Desejável | Planejado |
 
@@ -49,6 +49,8 @@ estável: novos requisitos devem ser acrescentados ao final do grupo corresponde
   oitava deve ser medida e documentada (meta numérica a validar — ver RNF-04/RNF-05).
 - **RF-08:** notas com duração inferior ao limiar configurado não devem gerar eventos
   espúrios; o limiar deve ser documentado.
+- **RF-11:** o áudio importado deve ser baixado com os mesmos bytes, nome e extensão; a
+  gravação deve ser baixada como WAV, preservando taxa de amostragem e canais.
 - **RF-12:** o MIDI exportado deve abrir em um DAW comum e conter as notas com tempo e
   duração correspondentes à análise.
 

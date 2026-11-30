@@ -89,8 +89,10 @@ traces nem detalhes internos.
   análise podem variar alguns milissegundos em relação ao áudio original.
 - OGG é identificado pelo contêiner; codecs exóticos podem falhar no libsndfile e
   no FFmpeg. Nesse caso, o arquivo é rejeitado com mensagem genérica.
-- A importação não faz separação de fontes, correção de pitch, exportação MIDI
-  nem comparação vocal. Esses itens continuam fora do escopo.
+- A importação não faz separação de fontes, correção de pitch nem comparação vocal.
+  O arquivo original pode ser baixado sem conversão; o fluxo está em
+  [13-exportacao-de-audio.md](13-exportacao-de-audio.md). A exportação MIDI continua
+  descrita em [12-exportacao-midi.md](12-exportacao-midi.md).
 
 ## Testes
 

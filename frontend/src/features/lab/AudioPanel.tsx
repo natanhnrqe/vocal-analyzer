@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { AUDIO_ACCEPT, type AudioLimits, type LabAudio } from '../../audio/wav'
 import type { useMicrophone } from '../../hooks/useMicrophone'
+import { AudioExport } from './AudioExport'
 import { formatNumber } from './format'
 
 interface AudioPanelProps {
@@ -100,6 +101,7 @@ export function AudioPanel({
       {audio && microphone.state === 'idle' && (
         <>
           <AudioPreview audio={audio} />
+          <AudioExport audio={audio} busy={busy} />
           <button className="lab-link" type="button" onClick={onDiscard} disabled={busy}>
             Descartar áudio
           </button>

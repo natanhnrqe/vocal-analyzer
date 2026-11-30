@@ -73,7 +73,7 @@ roll, com oitava correta e exportação em MIDI.
 | T1.8 — erro de oitava e métrica | **Parcial**: métricas e investigação da borda de `fmax` prontas; mitigação de oitava ainda não existe. |
 | T1.9 — segmentação de notas | **Pendente**: `NoteEvent` existe como contrato, mas não é gerado; aguarda política de confiança validada em voz real. |
 | T1.10 — endpoint de análise | **Pendente**: nenhum endpoint fictício foi criado. |
-| T1.14 — exportação | **Parcial**: MIDI implementado em `POST /analysis/midi`; falta exportar o áudio original. |
+| T1.14 — exportação | **Concluída**: áudio original baixado no frontend e MIDI implementado em `POST /analysis/midi`. |
 | T1.15 — avaliação em dataset | **Iniciada**: ambiente e procedimento prontos (`backend/evaluation/`); dataset anotado de canto ainda não escolhido. |
 
 Os contratos de domínio (`PitchFrame`, `NoteEvent`, `AnalysisResult`) e os schemas
@@ -96,7 +96,7 @@ armazenamento temporário e a segmentação.
 - [ ] Segmentar notas e exibir piano roll coerente com o áudio.
 - [ ] Exibir nota, oitava, frequência e duração ao selecionar uma nota.
 - [x] Exportar MIDI válido e abri-lo em um DAW.
-- [ ] Exportar o áudio original sem alteração.
+- [x] Exportar o áudio original sem alteração.
 - [ ] Testes automatizados do motor de áudio e dos endpoints.
 - [ ] Relatório de medição de precisão e latência anexado à documentação.
 

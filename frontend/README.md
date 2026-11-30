@@ -24,8 +24,19 @@ O Vocal Analyzer Lab abre em <http://localhost:5173>. Mantenha o backend em
 
 O microfone exige localhost ou HTTPS e suporte a Web Audio API e AudioWorklet.
 A captura usa PCM mono de 16 bits na taxa de amostragem do navegador. O navegador
-precisa conseguir reproduzir o WAV importado. O player e o envio usam o mesmo
-arquivo. Consulte na interface os limites de duração e tamanho.
+precisa conseguir reproduzir o áudio importado. O player, o envio e o download usam o
+mesmo arquivo. Consulte na interface os limites de duração e tamanho.
+
+## Download do áudio original
+
+Com um áudio carregado, o painel **Áudio** mostra **Baixar áudio original (FORMATO)**.
+Um arquivo importado é baixado com os mesmos bytes, nome e extensão escolhidos pelo
+usuário; uma gravação é baixada como o WAV PCM já produzido pelo laboratório. O download
+não chama a API, não reencoda, não converte, não normaliza e não altera o pitch.
+
+A ação só aparece com áudio válido e não vazio, fica desabilitada durante outras
+operações e some ao descartar o áudio. Trocar a gravação ou o arquivo importado limpa a
+confirmação anterior. A exportação MIDI continua independente, no painel de resultados.
 
 ## Exportação MIDI
 
@@ -73,7 +84,7 @@ vale para a próxima sessão de captura.
 | `pnpm dev`          | Dev server com HMR.                        |
 | `pnpm build`        | Typecheck + build de produção em `dist/`.  |
 | `pnpm preview`      | Servir o build em <http://localhost:4173>. |
-| `pnpm test`         | Testar WAV, MIDI e o pipeline ao vivo.     |
+| `pnpm test`         | Testar áudio, download, MIDI e ao vivo.    |
 | `pnpm lint`         | Lint com oxlint.                           |
 | `pnpm lint:fix`     | Lint com correções automáticas.            |
 | `pnpm typecheck`    | Verificação de tipos com TypeScript.       |
