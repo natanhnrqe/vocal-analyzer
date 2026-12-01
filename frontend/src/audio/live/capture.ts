@@ -1,4 +1,5 @@
 import { openUnprocessedMicrophone } from '../microphoneInput'
+import type { SessionDiagnosticsSnapshot } from './diagnostics'
 import workletUrl from './pcmStream.worklet.js?url&no-inline'
 import {
   BLOCK_SECONDS,
@@ -18,6 +19,7 @@ interface CaptureCallbacks {
   onReady: () => void
   onEvents: (events: LiveEvent[]) => void
   onFailure: (error: unknown) => void
+  onDiagnostics?: (snapshot: SessionDiagnosticsSnapshot) => void
 }
 
 let nextSessionId = 0
@@ -33,6 +35,9 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
   }
 
   const sessionId = ++nextSessionId
+  const diagnostics =
+    typeof location !== 'undefined' &&
+    new URLSearchParams(location.search).get('liveDiagnostics') === '1'
   const context = new AudioContext()
   let stream: MediaStream | null = null
   let track: MediaStreamTrack | null = null
@@ -42,6 +47,7 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
   let origin: number | null = null
   let timeout: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  let lastDiagnosticsLog = 0
 
   function stop() {
     if (closed) return
@@ -128,6 +134,14 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
         node.connect(context.destination)
         return
       }
+      if (data.diagnostics) {
+        callbacks.onDiagnostics?.(data.diagnostics)
+        const now = performance.now()
+        if (now - lastDiagnosticsLog >= 1000) {
+          lastDiagnosticsLog = now
+          console.info('[live-pitch] diagnostics', data.diagnostics)
+        }
+      }
       callbacks.onEvents(data.events)
       const ack: WorkerCommand = { type: 'ack', sessionId, firstSample: data.firstSample }
       receiver.postMessage(ack)
@@ -140,6 +154,7 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
       sessionId,
       sourceRate: context.sampleRate,
       maxHz,
+      diagnostics,
       port: channel.port2,
     }
     receiver.postMessage(start, [channel.port2])

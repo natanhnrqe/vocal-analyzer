@@ -16,9 +16,10 @@ scope.onmessage = ({ data }) => {
   }
   if (sessionId !== null) return
   sessionId = data.sessionId
-  const { port, sourceRate, maxHz } = data
-  const stream = createStreamingPitch(sessionId, sourceRate, maxHz)
+  const { port, sourceRate, maxHz, diagnostics } = data
+  const stream = createStreamingPitch(sessionId, sourceRate, maxHz, { diagnostics })
   const pending = new Map<number, Float32Array<ArrayBuffer>>()
+  let batches = 0
 
   function returnBuffer(samples: Float32Array<ArrayBuffer>) {
     port.postMessage(samples, [samples.buffer])
@@ -40,13 +41,23 @@ scope.onmessage = ({ data }) => {
     // The worklet gets its buffer back after the UI consumes the batch. This
     // bounds both message queues even if the UI thread stops responding.
     pending.set(block.firstSample, block.samples)
-    scope.postMessage({
+    const update: Extract<WorkerUpdate, { type: 'batch' }> = {
       type: 'batch',
       sessionId: block.sessionId,
       firstSample: block.firstSample,
       processingMs: performance.now() - start,
       events,
-    })
+    }
+    // Diagnostics are opt-in and summarized roughly twice per second so the
+    // worker never floods the main thread with per-frame metrics.
+    if (diagnostics) {
+      batches++
+      if (batches % 50 === 0) {
+        const snapshot = stream.diagnosticsSnapshot()
+        if (snapshot) update.diagnostics = snapshot
+      }
+    }
+    scope.postMessage(update)
   }
   scope.postMessage({ type: 'ready', sessionId, score: 'yin-periodicity' })
 }

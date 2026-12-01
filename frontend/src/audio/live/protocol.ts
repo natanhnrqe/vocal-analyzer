@@ -1,4 +1,5 @@
 import type { PitchFrame } from '../../types/analysis'
+import type { DetectionState, FrameDiagnostics, SessionDiagnosticsSnapshot } from './diagnostics.ts'
 
 export const LIVE_MIN_HZ = 65
 export const LIVE_MAX_OPTIONS_HZ = [1000, 1200] as const
@@ -18,9 +19,11 @@ export interface AudioBlock {
 
 export interface LiveObservation {
   type: 'observation'
-  state: 'tracking' | 'quiet' | 'uncertain'
+  state: DetectionState
   frame: PitchFrame
   rawHz: number | null
+  /** Present only when the session was started with diagnostics enabled. */
+  diagnostics?: FrameDiagnostics
 }
 
 export interface CaptureGap {
@@ -37,6 +40,7 @@ export type WorkerCommand =
       sessionId: number
       sourceRate: number
       maxHz: LiveMaxHz
+      diagnostics?: boolean
       port: MessagePort
     }
   | { type: 'ack'; sessionId: number; firstSample: number }
@@ -49,4 +53,5 @@ export type WorkerUpdate =
       firstSample: number
       events: LiveEvent[]
       processingMs: number
+      diagnostics?: SessionDiagnosticsSnapshot
     }
