@@ -198,8 +198,9 @@ Leitura dos números:
   oitava na borda) e conta como falso positivo. Analisado janela a janela, ele perde os
   custos de continuidade entre quadros (ver seção 7).
 - O pYIN acerta 93,4%: erra apenas o caso de fundamental muito fraca, não gera falsos
-  positivos em ruído branco e não produz saltos de oitava em fala real.
-  Em compensação, é não causal: a latência é a duração do trecho, não 24 ms.
+  positivos no ruído branco sintético e não produz saltos de oitava em fala real.
+  Em compensação, é não causal: a latência é a duração do trecho, não 24 ms. O ruído
+  real de baixa frequência é outro caso (seção 7.1).
 
 ## 7. Gravações reais (qualitativo)
 
@@ -231,16 +232,106 @@ reamostragem.
 - Nas fixtures sintéticas, todos acompanham o vibrato e o glissando; a diferença
   mensurável é o atraso do tracker do frontend e a suavização do aubio.
 
+## 7.1 Gravação real de canto (usuário)
+
+Em 01/12/2026 o usuário forneceu uma gravação de 27,86 s cantando algumas notas. O
+arquivo original é `WhatsApp Audio 2026-12-01 at 22.05.40.aac` (44,1 kHz, mono,
+AAC); para a análise ele foi convertido para WAV PCM 16 bits em
+`evaluation/recordings/singing/singing_notes_2026-12-01.wav` e reamostrado para
+24 kHz. A gravação não é versionada, como as demais fixtures reais; a anotação
+`research/pitch_benchmark/data/singing_annotations.json` é versionada.
+
+A anotação tem 33 trechos estáveis (111–171 Hz, A2–F3), sete onsets de energia e
+sete janelas de silêncio (RMS < -48 dBFS por pelo menos 250 ms). A referência de
+cada nota é a **mediana entre pYIN e Praat** no mesmo trecho, não uma verdade
+fundamental: o usuário não informou a partitura e pode ter cantado fora do
+temperamento. Por isso, os erros de pYIN e Praat contra essa referência são
+parcialmente circulares; a comparação mais informativa é a do frontend e do
+aubio contra o consenso.
+
+| Detector | Cobertura das notas % | Falso positivo no silêncio % | Fora da faixa % | Saltos de oitava | Erro mediano (cents) | Erro p95 (cents) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `frontend-yin` | 96,6 | 0,0 | 0,0 | 2 | 1,8 | 5,8 |
+| `frontend-live` | 96,4 | 0,0 | 0,0 | 0 | 1,4 | 8,1 |
+| `aubio-yin` | 100,0 | 100,0 | 19,8 | 54 | 1,9 | 11,4 |
+| `aubio-yinfft` | 100,0 | 99,0 | 4,4 | 41 | 5,4 | 13,2 |
+| `aubio-yinfast` | 100,0 | 100,0 | 17,3 | 49 | 2,0 | 8,8 |
+| `praat-ac` | 99,4 | 22,3 | 0,1 | 83 | 1,6 | 6,7 |
+| `librosa-pyin` | 100,0 | 7,1 | 0,0 | 0 | 1,7 | 6,7 |
+
+O tracker do frontend desloca a trilha em +1 quadro (12 ms), com MAE de 0,65 cents
+no alinhamento. A latência até o primeiro tracking após a energia subir fica entre
+32 e 332 ms (mediana ~190 ms). O valor de 32 ms é o próprio subharmônico de onset;
+nos onsets "bons" a latência é 128–332 ms.
+
+### Problemas citados, confirmados na gravação
+
+1. **aubio não rejeita silêncio.** Em 100% dos quadros de silêncio ele reporta
+   pitch. A confiança mediana cai de 0,98 nas notas para 0,42 no silêncio, mas o
+   binding não usa esse valor como gate. Entre 9,16 e 9,44 s (RMS -52 dBFS) ele
+   reporta 42–238 Hz; entre 24,4 e 24,9 s (RMS -54 dBFS), 47–136 Hz. Aplicar
+   `confiança > 0,5` removeria parte do silêncio, mas não os quadros de borda com
+   confiança 0,55–0,64.
+2. **aubio não tem `fmin/fmax`.** 19,8% dos quadros em tracking ficam fora de
+   65–1000 Hz; o máximo observado é **48.000 Hz** (Nyquist) em 4,90 s, e há
+   8.602 Hz em 4,74 s. `aubio-yinfast` fica em 17,3% e `aubio-yinfft` em 4,4%
+   (máximo 8.716 Hz). Nenhum outro detector causal chega perto disso.
+3. **aubio salta oitavas.** São 54 saltos consecutivos (2,0/s) na gravação; 26
+   ocorrem dentro dos trechos cantados. A causa é a mesma: sem faixa, sem gate de
+   periodicidade e com confiança não calibrada, ele escolhe subharmônicos e
+   harmônicos alternados.
+4. **Praat em janelas isoladas perde continuidade.** Ele rejeita melhor que o
+   aubio, mas ainda reporta pitch em 22,3% do silêncio (ex.: 122/108 Hz em
+   9,19–9,22 s; 67–107 Hz em 24,61–24,89 s) e produz 83 saltos de oitava. O
+   resultado sintético de 99,9% de acerto não se transfere para a análise por
+   janela.
+5. **pYIN não é imune a ruído real.** Ele rejeitou o ruído branco sintético, mas
+   aceita o hum de 65–78 Hz do silêncio em 7,1% dos quadros (0,08–0,14 s,
+   10,72–10,90 s, 24,61–24,78 s). O ruído branco da suite não modela esse ruído
+   de baixa frequência; um gate de energia/periodicidade continua necessário no
+   fluxo offline.
+6. **O tracker adiciona 12 ms, não 18 ms.** No glissando sintético de 1200 cents/s
+   o atraso efetivo era ~18 ms; nesta gravação, o alinhamento cruzado entre
+   `frontend-yin` e `frontend-live` dá +1 quadro = 12 ms, com MAE de 0,65 cents.
+   O tracker **não achata** o vibrato desta gravação: as dispersões p5–p95 do YIN
+   cru e do tracker ficam dentro de ~10 cents nos trechos longos. O residual de
+   60 cents do caso sintético de 5,5 Hz é um pior caso de modulação rápida, não
+   uma constante do algoritmo.
+7. **Subharmônico de onset.** Em 2 dos 7 onsets (4,93 s e 11,34 s) o YIN cru emite
+   um quadro em 67/72 Hz — metade da nota anotada (131,6/143,0 Hz) — antes de
+   voltar à oitava certa. O tracker transforma o quadro seguinte em `uncertain`,
+   mas o primeiro quadro errado já é apresentado. É **period doubling no ataque**,
+   não fundamental fraca: H1 ≥ H2 em todos os 33 trechos (mediana ~+6 dB), então o caso
+   sintético de fundamental fraca não reproduz esse problema.
+8. **O onset sintético era otimista.** O `settle` de ~60 ms nos tons sintéticos
+   virou 128–332 ms na voz real, porque a periodicidade sobe devagar no ataque. O
+   monitor precisa desse tempo para confirmar a nota; não é atraso de CPU.
+
+### O que a gravação muda nas conclusões
+
+- O ranking da suite sintética se mantém: o YIN do frontend é o melhor causal, o
+  Praat é preciso mas perde continuidade, o pYIN é o mais estável e o aubio é o
+  mais rápido e o menos confiável sem uma camada externa.
+- A gravação adiciona dois modos de falha que a suite não cobria: period doubling
+  no ataque (frontend/aubio) e hum de baixa frequência aceito pelo pYIN.
+- O erro mediano do frontend contra o consenso é 1,8 cents e o p95 é 5,8 cents;
+  não há evidência de erro de oitava sustentado. Os dois saltos são os
+  subharmônicos de onset já descritos.
+- O `frontend-live` tem 0 saltos consecutivos porque o tracker insere `uncertain`
+  antes de corrigir; isso não elimina o primeiro quadro errado.
+- A latência de 12 ms do tracker é pequena comparada aos 24 ms da janela, mas o
+  onset de 128–332 ms domina a percepção de resposta ao vivo.
+
 ## 8. Pontos fortes e limitações por detector
 
 | Detector | Pontos fortes | Limitações |
 | --- | --- | --- |
-| `frontend-yin` | Melhor acurácia da suite; correção de subharmônico; piso de ruído adaptativo; rejeita ruído e fora da faixa; sem dependências. | p95 de 9,0 cents no geral (24,8 com o tracker); nenhuma robustez a voz sobre ruído além do piso adaptativo; manter o porte em dois lugares (TS e Python) é risco de divergência. |
-| `frontend-live` | Mesma acurácia; suaviza jitter e evita saltos de oitava. | ~18 ms de atraso efetivo; residual de vibrato de 60 cents; adiciona atraso em transições e vibrato. |
-| `aubio-yin` / `yinfast` | Muito rápido (0,04–0,08 ms/quadro); preciso em tons; streaming nativo. | Sem `fmin/fmax`; sem gate de periodicidade (100% de falso positivo em ruído); erro de oitava com fundamental fraca; confiança não calibrada. |
-| `aubio-yinfft` | Mais rápido; melhor em contornos (residual 2,2 cents). | Confidence sempre 0 nesta build; falha em 65 Hz com janela de 48 ms; 36–48% de falso positivo em ruído. |
-| `praat-ac` | Melhor precisão (p95 2,6 cents); rejeita ruído; boa decisão de vozeamento. | GPL; API de arquivo inteiro; por janela perde continuidade (3–16 saltos em fala); erro de oitava na borda superior. |
-| `librosa-pyin` | Boa acurácia; continuidade temporal; zero saltos em fala. | Não causal; 8 ms/quadro amortizado com o enquadramento de 48 ms (mais com o enquadramento nativo 2048/256); confiança não calibrada. |
+| `frontend-yin` | Melhor acurácia da suite e da gravação real (96,6% das notas, 0% de falso positivo, p95 5,8 cents); correção de subharmônico; piso de ruído adaptativo; sem dependências. | Period doubling no ataque em 2 de 7 onsets (67/72 Hz por 1 quadro); onset real de 128–332 ms; p95 de 9,0 cents na suite (24,8 com o tracker); manter o porte em dois lugares (TS e Python) é risco de divergência. |
+| `frontend-live` | Mesma acurácia; suaviza jitter e evita saltos de oitava; 12 ms de atraso real (1 quadro) e sem achatamento mensurável do vibrato nesta gravação. | Emite o primeiro quadro subharmônico antes de marcar `uncertain`; residual de vibrato de 60 cents no pior caso sintético de 5,5 Hz; adiciona atraso em transições. |
+| `aubio-yin` / `yinfast` | Muito rápido (0,04–0,08 ms/quadro); preciso em tons; streaming nativo. | Sem `fmin/fmax` (19,8% fora da faixa; máximo 48 kHz); 100% de falso positivo no silêncio real; 54 saltos de oitava; erro de oitava com fundamental fraca; confiança não calibrada. |
+| `aubio-yinfft` | Mais rápido; melhor em contornos (residual 2,2 cents). | Confidence sempre 0 nesta build; falha em 65 Hz com janela de 48 ms; 99% de falso positivo no silêncio real; 4,4% fora da faixa (máx. 8.716 Hz). |
+| `praat-ac` | Melhor precisão (p95 2,6 cents na suite); boa decisão de vozeamento. | GPL; API de arquivo inteiro; por janela perde continuidade (22,3% de falso positivo no silêncio real; 83 saltos); erro de oitava na borda superior. |
+| `librosa-pyin` | Boa acurácia; continuidade temporal; zero saltos em fala e na gravação real. | Não causal; 8 ms/quadro amortizado com o enquadramento de 48 ms (mais com o enquadramento nativo 2048/256); aceita hum de 65–78 Hz no silêncio (7,1%); confiança não calibrada. |
 
 ## 9. Arquitetura futura: A (Python em tempo real) vs B (navegador/WASM)
 
@@ -261,30 +352,35 @@ Nenhuma das duas foi implementada; a comparação é sobre custo, latência e li
 Orçamento de latência observado: a janela de 48 ms já impõe 24 ms de atraso de algoritmo;
 o YIN leva 1,08 ms e o aubio 0,08 ms por quadro. Em rede local, A acrescenta ~1 ms de
 RTT; em rede remota, 30–100 ms, o que domina o orçamento e é perceptível em tempo real.
-Para canto, o atraso do tracker (18 ms) é comparável ao do transporte local e precisa ser
-tratado antes de qualquer migração.
+Para canto, o atraso do tracker (12 ms nesta gravação; 18 ms no pior caso sintético) é
+comparável ao do transporte local e precisa ser tratado antes de qualquer migração.
 
 ## 10. Recomendação
 
 1. **Não substituir o detector ao vivo nesta etapa.** O YIN do frontend tem a melhor
-   acurácia da suite, rejeita ruído e fora da faixa e não adiciona dependência GPL. O
-   aubio só se aproxima depois de receber faixa, gate de confiança e correção de
-   subharmônico — ou seja, depois de reimplementar o que o frontend já faz, com pior
-   comportamento em ruído.
-2. **Investigar o tracker para canto.** O filtro de mediana de 4 quadros adiciona ~18 ms
-   de atraso efetivo e eleva o residual de vibrato de 22 para 60 cents. Se o produto
-   precisa exibir vibrato, reduzir a janela do filtro ou aplicar a mediana apenas ao
-   estado, não à frequência.
-3. **Manter o pYIN offline como referência de continuidade.** Ele não gera saltos de
-   oitava em fala real, cobre mais quadros que o detector ao vivo e já está integrado ao
-   fluxo offline.
-4. **Se houver apetite para melhorar voz cantada real, avaliar CREPE/TorchCrepe ou
+   acurácia da suite e da gravação real, rejeita ruído e fora da faixa e não adiciona
+   dependência GPL. O aubio só se aproxima depois de receber faixa, gate de confiança e
+   correção de subharmônico — ou seja, depois de reimplementar o que o frontend já faz,
+   com pior comportamento em ruído.
+2. **Investigar o tracker para canto.** O filtro de mediana de 4 quadros adiciona 12 ms
+   nesta gravação (18 ms no pior caso sintético) e eleva o residual de vibrato de 22
+   para 60 cents apenas no caso de modulação rápida (5,5 Hz). Se o produto precisa
+   exibir vibrato, reduzir a janela do filtro ou aplicar a mediana apenas ao estado, não
+   à frequência.
+3. **Corrigir o subharmônico de onset no YIN.** Em 2 de 7 onsets o detector emite um
+   quadro em metade da nota antes de corrigir. O tracker evita o salto consecutivo, mas
+   não o primeiro quadro errado. A correção deve ser no estimador (ou um hold de um
+   quadro no tracker), não um limiar de confiança mais alto.
+4. **Manter o pYIN offline como referência de continuidade, com gate de energia.** Ele
+   não gera saltos de oitava, mas aceita o hum de 65–78 Hz do silêncio em 7,1% dos
+   quadros. O fluxo offline deve aplicar um piso de energia antes de aceitar `voiced`.
+5. **Se houver apetite para melhorar voz cantada real, avaliar CREPE/TorchCrepe ou
    swift-f0 no backend, offline.** São as únicas alternativas com potencial de superar o
    YIN em ruído e vozeamento; exigem corpus rotulado e decisão de licença (MIT, mas com
    PyTorch/ONNX no runtime). Nesta rodada não foram instalados por custo e escopo.
-5. **Descartar Essentia e pyWorld** até haver wheel Windows para Python 3.12 e uma decisão
+6. **Descartar Essentia e pyWorld** até haver wheel Windows para Python 3.12 e uma decisão
    sobre AGPL.
-6. **Usar o Praat apenas como referência de validação offline**, não como detector de
+7. **Usar o Praat apenas como referência de validação offline**, não como detector de
    produção: GPL, API de arquivo inteiro e perda de continuidade em janelas isoladas.
 
 ## 11. Passos de migração (se aprovada)
@@ -293,7 +389,9 @@ tratado antes de qualquer migração.
    anotar F0 com Praat/pYIN, revisando manualmente os trechos duvidosos.
 2. Adicionar o corpus ao `research/pitch_benchmark` como fixtures com referência e
    congelar os limiares atuais como linha de base (`Acerto ≤50c`, falso positivo em
-   ruído, p95 de latência).
+   ruído, p95 de latência). A gravação desta rodada já está em
+   `evaluation/recordings/singing/` e `tests/test_singing_benchmark.py` cobre os casos
+   reais; ela não é versionada, então os testes pulam quando o arquivo não existe.
 3. Decidir a licença antes de instalar qualquer dependência: GPL (aubio/Praat) e AGPL
    (Essentia) não entram no runtime sem aprovação explícita.
 4. Se a escolha for a arquitetura A, expor o detector atrás do mesmo contrato
@@ -302,7 +400,9 @@ tratado antes de qualquer migração.
 5. Se a escolha for a arquitetura B, começar por um spike de aubio em Emscripten ou
    swift-f0 em ONNX Runtime Web, medindo bundle, latência e paridade numérica.
 6. Só promover o novo detector quando ele superar a linha de base em acerto e em falso
-   positivo, sem piorar o p95 de latência.
+   positivo, sem piorar o p95 de latência. O critério de onset deve incluir a taxa de
+   subharmônicos de ataque (hoje 2 de 7) e a latência de 128–332 ms, não só o erro em
+   regime permanente.
 
 ## 12. Reprodução
 
@@ -326,8 +426,13 @@ uv run python -m research.pitch_benchmark \
 uv run python -m research.pitch_benchmark \
   --fixtures-dir evaluation/recordings --markdown fixtures.md
 
+# Gravação de canto com anotação (o WAV não é versionado)
+uv run python -m research.pitch_benchmark.real_audio \
+  --audio evaluation/recordings/singing/singing_notes_2026-12-01.wav \
+  --json singing.json --markdown singing.md
+
 # Testes da PoC
-uv run pytest tests/test_pitch_benchmark.py
+uv run pytest tests/test_pitch_benchmark.py tests/test_singing_benchmark.py
 ```
 
 Sem `--extra benchmark`, aubio e Praat aparecem como indisponíveis e o restante da suite
@@ -348,8 +453,12 @@ arquivo.
   enquadramento idêntico ao dos demais.
 - Latência é medida como CPU por quadro em um único processo; não inclui fila do
   AudioWorklet, IPC do worker, rede ou renderização.
-- Não há amostras de canto do usuário com referência; a avaliação de voz cantada real
-  continua pendente (T1.15).
+- Há uma gravação real (seção 7.1), mas é uma única voz masculina, 27,86 s, 111–171 Hz,
+  sem partitura. A referência é o consenso pYIN/Praat, não ground truth; os erros de pYIN
+  e Praat contra ela são parcialmente circulares.
+- A gravação foi capturada por WhatsApp (AAC) e convertida para WAV; o codec e o ruído de
+  sala fazem parte do sinal e não foram removidos. A avaliação com várias vozes e
+  anotação manual continua pendente (T1.15).
 
 ## 14. Fontes
 

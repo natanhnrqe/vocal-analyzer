@@ -1,0 +1,387 @@
+{
+  "name": "singing_notes_2026-12-01",
+  "audio": "evaluation/recordings/singing/singing_notes_2026-12-01.wav",
+  "source": "WhatsApp Audio 2026-12-01 at 22.05.40.aac (voz do usuário, 27,86 s)",
+  "analysis_rate_hz": 24000,
+  "window_seconds": 0.048,
+  "hop_seconds": 0.012,
+  "fmin_hz": 65.0,
+  "fmax_hz": 1000.0,
+  "duration_seconds": 27.864,
+  "range_hz": [
+    111.1,
+    171.0
+  ],
+  "notes": [
+    {
+      "start": 1.908,
+      "end": 2.064,
+      "duration": 0.156,
+      "reference_hz": 142.55,
+      "pyin_hz": 142.59,
+      "praat_hz": 142.5,
+      "note": "C#3",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 2.076,
+      "end": 2.34,
+      "duration": 0.264,
+      "reference_hz": 134.28,
+      "pyin_hz": 134.58,
+      "praat_hz": 133.97,
+      "note": "C3",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 2.352,
+      "end": 2.772,
+      "duration": 0.42,
+      "reference_hz": 142.18,
+      "pyin_hz": 142.59,
+      "praat_hz": 141.77,
+      "note": "C#3",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 2.784,
+      "end": 3.048,
+      "duration": 0.264,
+      "reference_hz": 155.14,
+      "pyin_hz": 155.49,
+      "praat_hz": 154.79,
+      "note": "D#3",
+      "cents_to_note": -0.8
+    },
+    {
+      "start": 3.06,
+      "end": 3.564,
+      "duration": 0.504,
+      "reference_hz": 167.26,
+      "pyin_hz": 167.62,
+      "praat_hz": 166.9,
+      "note": "E3",
+      "cents_to_note": 29.2
+    },
+    {
+      "start": 4.344,
+      "end": 4.656,
+      "duration": 0.312,
+      "reference_hz": 127.1,
+      "pyin_hz": 127.03,
+      "praat_hz": 127.17,
+      "note": "B2",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 4.908,
+      "end": 5.532,
+      "duration": 0.624,
+      "reference_hz": 131.56,
+      "pyin_hz": 131.51,
+      "praat_hz": 131.61,
+      "note": "C3",
+      "cents_to_note": 9.2
+    },
+    {
+      "start": 5.544,
+      "end": 6.432,
+      "duration": 0.888,
+      "reference_hz": 142.28,
+      "pyin_hz": 143.41,
+      "praat_hz": 141.15,
+      "note": "D3",
+      "cents_to_note": -48.5
+    },
+    {
+      "start": 6.612,
+      "end": 7.164,
+      "duration": 0.552,
+      "reference_hz": 134.54,
+      "pyin_hz": 134.58,
+      "praat_hz": 134.5,
+      "note": "C3",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 7.2,
+      "end": 7.428,
+      "duration": 0.228,
+      "reference_hz": 118.28,
+      "pyin_hz": 118.52,
+      "praat_hz": 118.03,
+      "note": "A#2",
+      "cents_to_note": 29.2
+    },
+    {
+      "start": 7.44,
+      "end": 7.62,
+      "duration": 0.18,
+      "reference_hz": 124.11,
+      "pyin_hz": 124.13,
+      "praat_hz": 124.09,
+      "note": "B2",
+      "cents_to_note": 9.2
+    },
+    {
+      "start": 7.692,
+      "end": 7.848,
+      "duration": 0.156,
+      "reference_hz": 148.78,
+      "pyin_hz": 149.33,
+      "praat_hz": 148.23,
+      "note": "D3",
+      "cents_to_note": 29.2
+    },
+    {
+      "start": 7.86,
+      "end": 8.172,
+      "duration": 0.312,
+      "reference_hz": 158.19,
+      "pyin_hz": 158.21,
+      "praat_hz": 158.16,
+      "note": "D#3",
+      "cents_to_note": 29.2
+    },
+    {
+      "start": 8.388,
+      "end": 9.036,
+      "duration": 0.648,
+      "reference_hz": 115.64,
+      "pyin_hz": 115.82,
+      "praat_hz": 115.46,
+      "note": "A#2",
+      "cents_to_note": -10.8
+    },
+    {
+      "start": 11.316,
+      "end": 11.484,
+      "duration": 0.168,
+      "reference_hz": 143.0,
+      "pyin_hz": 143.41,
+      "praat_hz": 142.58,
+      "note": "D3",
+      "cents_to_note": -40.8
+    },
+    {
+      "start": 11.496,
+      "end": 11.964,
+      "duration": 0.468,
+      "reference_hz": 159.03,
+      "pyin_hz": 159.13,
+      "praat_hz": 158.93,
+      "note": "D#3",
+      "cents_to_note": 39.2
+    },
+    {
+      "start": 12.264,
+      "end": 12.876,
+      "duration": 0.612,
+      "reference_hz": 117.71,
+      "pyin_hz": 117.84,
+      "praat_hz": 117.58,
+      "note": "A#2",
+      "cents_to_note": 19.2
+    },
+    {
+      "start": 15.744,
+      "end": 16.056,
+      "duration": 0.312,
+      "reference_hz": 127.74,
+      "pyin_hz": 127.77,
+      "praat_hz": 127.71,
+      "note": "C3",
+      "cents_to_note": -40.8
+    },
+    {
+      "start": 16.224,
+      "end": 16.428,
+      "duration": 0.204,
+      "reference_hz": 133.22,
+      "pyin_hz": 133.42,
+      "praat_hz": 133.03,
+      "note": "C3",
+      "cents_to_note": 34.2
+    },
+    {
+      "start": 16.716,
+      "end": 17.16,
+      "duration": 0.444,
+      "reference_hz": 135.2,
+      "pyin_hz": 135.76,
+      "praat_hz": 134.64,
+      "note": "C#3",
+      "cents_to_note": -35.8
+    },
+    {
+      "start": 17.172,
+      "end": 17.412,
+      "duration": 0.24,
+      "reference_hz": 152.77,
+      "pyin_hz": 152.82,
+      "praat_hz": 152.73,
+      "note": "D#3",
+      "cents_to_note": -30.8
+    },
+    {
+      "start": 17.424,
+      "end": 17.796,
+      "duration": 0.372,
+      "reference_hz": 170.97,
+      "pyin_hz": 171.04,
+      "praat_hz": 170.9,
+      "note": "F3",
+      "cents_to_note": -35.8
+    },
+    {
+      "start": 18.72,
+      "end": 19.764,
+      "duration": 1.044,
+      "reference_hz": 126.25,
+      "pyin_hz": 126.3,
+      "praat_hz": 126.19,
+      "note": "B2",
+      "cents_to_note": 39.2
+    },
+    {
+      "start": 20.064,
+      "end": 20.7,
+      "duration": 0.636,
+      "reference_hz": 133.76,
+      "pyin_hz": 133.81,
+      "praat_hz": 133.72,
+      "note": "C3",
+      "cents_to_note": 39.2
+    },
+    {
+      "start": 20.712,
+      "end": 21.48,
+      "duration": 0.768,
+      "reference_hz": 126.97,
+      "pyin_hz": 127.03,
+      "praat_hz": 126.92,
+      "note": "B2",
+      "cents_to_note": 49.2
+    },
+    {
+      "start": 21.672,
+      "end": 21.984,
+      "duration": 0.312,
+      "reference_hz": 117.89,
+      "pyin_hz": 117.84,
+      "praat_hz": 117.93,
+      "note": "A#2",
+      "cents_to_note": 19.2
+    },
+    {
+      "start": 22.308,
+      "end": 22.644,
+      "duration": 0.336,
+      "reference_hz": 153.51,
+      "pyin_hz": 153.71,
+      "praat_hz": 153.32,
+      "note": "D#3",
+      "cents_to_note": -20.8
+    },
+    {
+      "start": 22.728,
+      "end": 22.932,
+      "duration": 0.204,
+      "reference_hz": 121.77,
+      "pyin_hz": 122.0,
+      "praat_hz": 121.53,
+      "note": "B2",
+      "cents_to_note": -20.8
+    },
+    {
+      "start": 22.944,
+      "end": 23.604,
+      "duration": 0.66,
+      "reference_hz": 117.12,
+      "pyin_hz": 117.16,
+      "praat_hz": 117.09,
+      "note": "A#2",
+      "cents_to_note": 9.2
+    },
+    {
+      "start": 25.632,
+      "end": 25.8,
+      "duration": 0.168,
+      "reference_hz": 138.69,
+      "pyin_hz": 138.53,
+      "praat_hz": 138.86,
+      "note": "C#3",
+      "cents_to_note": -0.8
+    },
+    {
+      "start": 25.812,
+      "end": 26.16,
+      "duration": 0.348,
+      "reference_hz": 151.43,
+      "pyin_hz": 151.5,
+      "praat_hz": 151.35,
+      "note": "D#3",
+      "cents_to_note": -45.8
+    },
+    {
+      "start": 26.22,
+      "end": 26.46,
+      "duration": 0.24,
+      "reference_hz": 121.82,
+      "pyin_hz": 122.0,
+      "praat_hz": 121.64,
+      "note": "B2",
+      "cents_to_note": -20.8
+    },
+    {
+      "start": 26.472,
+      "end": 27.228,
+      "duration": 0.756,
+      "reference_hz": 111.12,
+      "pyin_hz": 111.23,
+      "praat_hz": 111.02,
+      "note": "A2",
+      "cents_to_note": 19.2
+    }
+  ],
+  "silence_windows": [
+    [
+      0.0,
+      1.18
+    ],
+    [
+      3.55,
+      4.02
+    ],
+    [
+      9.07,
+      11.11
+    ],
+    [
+      12.95,
+      15.49
+    ],
+    [
+      17.8,
+      18.28
+    ],
+    [
+      23.65,
+      25.42
+    ],
+    [
+      27.41,
+      27.86
+    ]
+  ],
+  "energy_onsets": [
+    1.18,
+    4.03,
+    4.9,
+    11.15,
+    15.49,
+    18.28,
+    25.42
+  ],
+  "notes_about_reference": "reference_hz = mediana entre pYIN e Praat no mesmo segmento; cents_to_note é informativo (o usuário pode ter cantado fora do temperamento)."
+}
