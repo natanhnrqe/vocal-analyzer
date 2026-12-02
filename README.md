@@ -176,6 +176,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 | [10 — Avaliação do estimador pYIN](docs/10-avaliacao-pitch.md) | Procedimento e resultados de pitch. |
 | [12 — Exportação MIDI](docs/12-exportacao-midi.md) | Conversão de notas, API, ticks e limitações. |
 | [13 — Exportação do áudio original](docs/13-exportacao-de-audio.md) | Download sem conversão, formato e garantias. |
+| [14 — Benchmark Python de F0](docs/14-benchmark-python-pitch.md) | aubio, Praat, pYIN e YIN do frontend na mesma suite; licenças e arquitetura. |
 
 ## O que já existe
 
