@@ -563,6 +563,9 @@ def render_markdown(report: SingingReport) -> str:
                 f"(nota {event.reference_hz:.1f} Hz)."
             )
         lines.append("")
+    else:
+        lines.append("Subharmônicos de onset no `frontend-yin`: nenhum.")
+        lines.append("")
     if report.unavailable:
         lines.append("Indisponíveis: " + ", ".join(sorted(report.unavailable)) + ".")
     return "\n".join(lines).rstrip() + "\n"

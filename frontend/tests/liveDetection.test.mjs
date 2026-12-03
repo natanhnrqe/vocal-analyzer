@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createStreamingPitch } from '../src/audio/live/streamingPitch.ts'
+import { shouldResolvePeriodDoubling } from '../src/audio/live/yin.ts'
 
 const RATE = 48000
 const origin = 123456
@@ -152,6 +153,110 @@ test('tracks low notes at the 65 Hz boundary, including under noise', () => {
   const noisy = replay(sum(tone(2, 65, [1], 0.5), noise(2, -40, 6))).events
   assert.ok(ratio(noisy, 'tracking') >= 0.95)
   assert.equal(ratio(noisy, 'quiet'), 0)
+})
+
+// Evidência medida na gravação real (singing_notes_2026-12-01.wav) nos dois
+// ataques que o detector mostrava uma oitava abaixo: 4,93 s e 11,34 s.
+test('resolves the period-doubling evidence measured on real onsets', () => {
+  const realOnsets = [
+    {
+      lowPeriodicity: 0.858,
+      highPeriodicity: 0.786,
+      lowMagnitude: 0.476,
+      highMagnitude: 6.098,
+      lowPeakRatio: 1.06,
+      highPeakRatio: 2.76,
+      oddRatio: 0.054,
+    },
+    {
+      lowPeriodicity: 0.914,
+      highPeriodicity: 0.818,
+      lowMagnitude: 0.489,
+      highMagnitude: 9.947,
+      lowPeakRatio: 1.74,
+      highPeakRatio: 3.12,
+      oddRatio: 0.116,
+    },
+  ]
+  for (const evidence of realOnsets) assert.equal(shouldResolvePeriodDoubling(evidence), true)
+
+  // Nota grave legítima com fundamental fraca: o harmônico ímpar existe, então
+  // o candidato grave é a nota e não um period doubling.
+  assert.equal(
+    shouldResolvePeriodDoubling({
+      lowPeriodicity: 0.914,
+      highPeriodicity: 0.832,
+      lowMagnitude: 9.508,
+      highMagnitude: 64.613,
+      lowPeakRatio: 1.31,
+      highPeakRatio: 3.79,
+      oddRatio: 0.247,
+    }),
+    false,
+  )
+
+  // Tom puro perto do limite inferior: o candidato grave é um pico espectral.
+  assert.equal(
+    shouldResolvePeriodDoubling({
+      lowPeriodicity: 0.9,
+      highPeriodicity: 0.79,
+      lowMagnitude: 100,
+      highMagnitude: 400,
+      lowPeakRatio: 6,
+      highPeakRatio: 1.2,
+      oddRatio: 0.01,
+    }),
+    false,
+  )
+})
+
+test('does not lock onto the half frequency when an onset repeats every two periods', () => {
+  const hz = 130.8128
+  const carrier = tone(0.6, hz, [0.5, 0.6, 0.2])
+  // Nos primeiros três ciclos o envelope oscila no dobro do período, como em
+  // um ataque instável; depois a nota estabiliza.
+  const attack = Float32Array.from(carrier, (value, i) => {
+    const seconds = i / RATE
+    if (seconds >= 3 / hz) return value
+    return value * (1 + 0.9 * Math.cos(2 * Math.PI * (hz / 2) * seconds))
+  })
+  const { events } = replay(attack)
+  assert.ok(events.length > 20)
+  assert.equal(events[0].state, 'tracking')
+  assert.ok(
+    Math.abs(cents(events[0].frame.frequencyHz, hz)) < 50,
+    `first frame at ${events[0].frame.frequencyHz} Hz`,
+  )
+  assert.equal(
+    events.filter(
+      (event) =>
+        event.state === 'tracking' && Math.abs(cents(event.frame.frequencyHz, hz / 2)) < 80,
+    ).length,
+    0,
+  )
+  const voiced = events.filter((event) => event.state === 'tracking')
+  assert.ok(median(voiced.map((event) => Math.abs(cents(event.frame.frequencyHz, hz)))) < 20)
+})
+
+test('keeps genuine low notes when the fundamental is weaker than the second harmonic', () => {
+  for (const [hz, weights] of [
+    [65.4064, [0.2, 1, 0.25]],
+    [73.4162, [0.15, 1, 0.25]],
+    [97.9989, [0.1, 1, 0.3]],
+  ]) {
+    const { events } = replay(tone(1.2, hz, weights))
+    const voiced = events.filter((event) => event.state === 'tracking')
+    assert.ok(ratio(events, 'tracking') >= 0.95, `coverage at ${hz} Hz`)
+    assert.ok(
+      median(voiced.map((event) => Math.abs(cents(event.frame.frequencyHz, hz)))) < 15,
+      `accuracy at ${hz} Hz`,
+    )
+    assert.equal(
+      voiced.filter((event) => Math.abs(cents(event.frame.frequencyHz, 2 * hz)) < 60).length,
+      0,
+      `octave-up at ${hz} Hz`,
+    )
+  }
 })
 
 test('classifies constant background noise as quiet after adaptation', () => {

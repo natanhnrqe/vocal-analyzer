@@ -127,14 +127,10 @@ def test_tracker_does_not_degrade_note_accuracy(report: SingingReport) -> None:
 def test_frontend_yin_octave_jumps_are_rare(report: SingingReport) -> None:
     raw = _metric(report, "frontend-yin")
     live = _metric(report, "frontend-live")
-    assert raw.octave_jumps <= 2
-    assert live.octave_jumps <= 1
+    assert raw.octave_jumps == 0
+    assert live.octave_jumps == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="period doubling no ataque: 4,93 s e 11,34 s emitem meio da nota",
-)
 @pytest.mark.parametrize("name", ["frontend-yin", "frontend-live"])
 def test_frontend_has_no_onset_subharmonics(report: SingingReport, name: str) -> None:
     assert not _metric(report, name).onset_subharmonics

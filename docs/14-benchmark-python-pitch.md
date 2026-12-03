@@ -251,8 +251,8 @@ aubio contra o consenso.
 
 | Detector | Cobertura das notas % | Falso positivo no silêncio % | Fora da faixa % | Saltos de oitava | Erro mediano (cents) | Erro p95 (cents) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `frontend-yin` | 96,6 | 0,0 | 0,0 | 2 | 1,8 | 5,8 |
-| `frontend-live` | 96,4 | 0,0 | 0,0 | 0 | 1,4 | 8,1 |
+| `frontend-yin` | 96,6 | 0,0 | 0,0 | 0 | 1,8 | 5,5 |
+| `frontend-live` | 96,6 | 0,0 | 0,0 | 0 | 1,6 | 6,4 |
 | `aubio-yin` | 100,0 | 100,0 | 19,8 | 54 | 1,9 | 11,4 |
 | `aubio-yinfft` | 100,0 | 99,0 | 4,4 | 41 | 5,4 | 13,2 |
 | `aubio-yinfast` | 100,0 | 100,0 | 17,3 | 49 | 2,0 | 8,8 |
@@ -261,8 +261,9 @@ aubio contra o consenso.
 
 O tracker do frontend desloca a trilha em +1 quadro (12 ms), com MAE de 0,65 cents
 no alinhamento. A latência até o primeiro tracking após a energia subir fica entre
-32 e 332 ms (mediana ~190 ms). O valor de 32 ms é o próprio subharmônico de onset;
-nos onsets "bons" a latência é 128–332 ms.
+32 e 332 ms (mediana ~190 ms); depois da correção de period doubling, o quadro de
+32 ms (4,90 s) já traz a nota certa. Nos demais onsets a latência continua
+128–332 ms, dominada pela subida física da periodicidade no ataque.
 
 ### Problemas citados, confirmados na gravação
 
@@ -297,15 +298,65 @@ nos onsets "bons" a latência é 128–332 ms.
    cru e do tracker ficam dentro de ~10 cents nos trechos longos. O residual de
    60 cents do caso sintético de 5,5 Hz é um pior caso de modulação rápida, não
    uma constante do algoritmo.
-7. **Subharmônico de onset.** Em 2 dos 7 onsets (4,93 s e 11,34 s) o YIN cru emite
-   um quadro em 67/72 Hz — metade da nota anotada (131,6/143,0 Hz) — antes de
-   voltar à oitava certa. O tracker transforma o quadro seguinte em `uncertain`,
-   mas o primeiro quadro errado já é apresentado. É **period doubling no ataque**,
-   não fundamental fraca: H1 ≥ H2 em todos os 33 trechos (mediana ~+6 dB), então o caso
-   sintético de fundamental fraca não reproduz esse problema.
+7. **Subharmônico de onset (corrigido).** Em 2 dos 7 onsets (4,93 s e 11,34 s) o YIN
+   cru emitia um quadro em 67/72 Hz — metade da nota anotada (131,6/143,0 Hz) —
+   antes de voltar à oitava certa. É **period doubling no ataque**, não fundamental
+   fraca: H1 ≥ H2 em todos os 33 trechos (mediana ~+6 dB), e o candidato grave não
+   tem pico espectral próprio. A correção está descrita na seção 7.2.
 8. **O onset sintético era otimista.** O `settle` de ~60 ms nos tons sintéticos
    virou 128–332 ms na voz real, porque a periodicidade sobe devagar no ataque. O
-   monitor precisa desse tempo para confirmar a nota; não é atraso de CPU.
+   monitor precisa desse tempo para confirmar a nota; não é atraso de CPU. Testar
+   janelas de 28, 32, 36, 40 e 44 ms não reduziu o tempo até a primeira nota
+   correta (mediana 278–284 ms contra a referência anotada) e piorou os saltos de
+   oitava, então a janela de 48 ms foi mantida.
+
+### 7.2 Correção do period doubling no ataque
+
+O YIN escolhe o vale mais periódico da CMNDF. No ataque, a forma de onda pode
+repetir a cada dois períodos e o vale em 2T fica ~0,07–0,10 mais periódico que o
+vale em T, então o detector reporta metade da frequência. A correção procura o vale
+em T/2 (o dobro da frequência) e só troca quando **todas** as evidências apontam
+para period doubling:
+
+- o vale em T/2 está acima do limiar de saída (`EXIT_PERIODICITY`) e a menos de 0,1
+  do vale escolhido em periodicidade;
+- a energia em 2f é pelo menos 5% da energia em f (reaproveita o critério do
+  subharmônico);
+- o candidato em f **não** é um pico espectral (`peakRatio < 2`), mas 2f é
+  (`peakRatio ≥ 2`);
+- o terceiro harmônico de f é fraco (magnitude em 3f < 18% da magnitude em 2f).
+
+O último critério separa period doubling de nota grave real com fundamental fraca:
+uma nota legítima mantém a série harmônica (3f audível), enquanto o candidato falso
+não tem 3f. Nos dois ataques reais o critério vale 0,054 e 0,116; em notas graves
+sintéticas com fundamental fraca, 0,247–0,303. A busca descendente de subharmônico
+que já existia continua ativa, mas não desfaz a correção: em 4,93 s a razão de
+magnitude é 0,078, porém `peakRatio` em 66 Hz é 1,06 (< 2); em 11,34 s a razão é
+0,049 (< 0,05).
+
+Comparação antes/depois na gravação anotada:
+
+| Métrica (`frontend-yin`) | Antes | Depois |
+| --- | --- | --- |
+| Saltos de oitava | 2 | 0 |
+| Subharmônicos de onset | 2 | 0 |
+| Onsets com metade da nota | 2 (4,93 s e 11,34 s) | 0 |
+| Cobertura das notas % | 96,6 | 96,6 |
+| Erro mediano / p95 (cents) | 1,8 / 5,8 | 1,8 / 5,5 |
+| Silêncio / fora da faixa % | 0,0 / 0,0 | 0,0 / 0,0 |
+| Primeiro quadro do onset de 4,90 s | 67 Hz (errado) | 132,6 Hz (certo) |
+| Primeiro quadro do onset de 11,15 s | 72 Hz (errado) | 143,9 Hz (certo) |
+
+Notas graves legítimas (65, 73, 82, 98 e 110 Hz, inclusive com fundamental 10–20 dB
+abaixo do segundo harmônico) continuam na fundamental, sem nenhum quadro na oitava
+acima. Tons puros perto do limite inferior também não são afetados, porque neles o
+candidato grave é um pico espectral de verdade.
+
+A regra é testada nas duas implementações: `frontend/tests/liveDetection.test.mjs`
+(evidência medida nos dois ataques reais, ataque sintético com envelope em 2T e
+notas graves com fundamental fraca) e `backend/tests/test_singing_benchmark.py`
+(gravação real, sem `xfail`). O porte Python e o TypeScript precisam continuar
+equivalentes; qualquer ajuste de limiar deve ser aplicado nos dois.
 
 ### O que a gravação muda nas conclusões
 
@@ -313,21 +364,22 @@ nos onsets "bons" a latência é 128–332 ms.
   Praat é preciso mas perde continuidade, o pYIN é o mais estável e o aubio é o
   mais rápido e o menos confiável sem uma camada externa.
 - A gravação adiciona dois modos de falha que a suite não cobria: period doubling
-  no ataque (frontend/aubio) e hum de baixa frequência aceito pelo pYIN.
-- O erro mediano do frontend contra o consenso é 1,8 cents e o p95 é 5,8 cents;
-  não há evidência de erro de oitava sustentado. Os dois saltos são os
-  subharmônicos de onset já descritos.
-- O `frontend-live` tem 0 saltos consecutivos porque o tracker insere `uncertain`
-  antes de corrigir; isso não elimina o primeiro quadro errado.
+  no ataque (frontend/aubio) e hum de baixa frequência aceito pelo pYIN. O period
+  doubling do frontend foi corrigido; o aubio continua com o problema.
+- O erro mediano do frontend contra o consenso é 1,8 cents e o p95 é 5,5 cents;
+  não há erro de oitava sustentado nem nos ataques.
+- O `frontend-live` também tem 0 saltos e 0 subharmônicos, porque agora recebe o
+  quadro de ataque já corrigido.
 - A latência de 12 ms do tracker é pequena comparada aos 24 ms da janela, mas o
-  onset de 128–332 ms domina a percepção de resposta ao vivo.
+  onset de 128–332 ms domina a percepção de resposta ao vivo; a correção elimina o
+  quadro errado, não o tempo físico de subida da periodicidade.
 
 ## 8. Pontos fortes e limitações por detector
 
 | Detector | Pontos fortes | Limitações |
 | --- | --- | --- |
-| `frontend-yin` | Melhor acurácia da suite e da gravação real (96,6% das notas, 0% de falso positivo, p95 5,8 cents); correção de subharmônico; piso de ruído adaptativo; sem dependências. | Period doubling no ataque em 2 de 7 onsets (67/72 Hz por 1 quadro); onset real de 128–332 ms; p95 de 9,0 cents na suite (24,8 com o tracker); manter o porte em dois lugares (TS e Python) é risco de divergência. |
-| `frontend-live` | Mesma acurácia; suaviza jitter e evita saltos de oitava; 12 ms de atraso real (1 quadro) e sem achatamento mensurável do vibrato nesta gravação. | Emite o primeiro quadro subharmônico antes de marcar `uncertain`; residual de vibrato de 60 cents no pior caso sintético de 5,5 Hz; adiciona atraso em transições. |
+| `frontend-yin` | Melhor acurácia da suite e da gravação real (96,6% das notas, 0% de falso positivo, p95 5,5 cents); correção de subharmônico e de period doubling no ataque; piso de ruído adaptativo; sem dependências. | Onset real de 128–332 ms (física do ataque); p95 de 9,0 cents na suite (24,8 com o tracker); a correção de period doubling depende de energia em 3f abaixo de 18% de 2f, então uma voz com 3f muito fraco ainda pode enganar; manter o porte em dois lugares (TS e Python) é risco de divergência. |
+| `frontend-live` | Mesma acurácia; suaviza jitter e evita saltos de oitava; 12 ms de atraso real (1 quadro) e sem achatamento mensurável do vibrato nesta gravação. | Residual de vibrato de 60 cents no pior caso sintético de 5,5 Hz; adiciona atraso em transições. |
 | `aubio-yin` / `yinfast` | Muito rápido (0,04–0,08 ms/quadro); preciso em tons; streaming nativo. | Sem `fmin/fmax` (19,8% fora da faixa; máximo 48 kHz); 100% de falso positivo no silêncio real; 54 saltos de oitava; erro de oitava com fundamental fraca; confiança não calibrada. |
 | `aubio-yinfft` | Mais rápido; melhor em contornos (residual 2,2 cents). | Confidence sempre 0 nesta build; falha em 65 Hz com janela de 48 ms; 99% de falso positivo no silêncio real; 4,4% fora da faixa (máx. 8.716 Hz). |
 | `praat-ac` | Melhor precisão (p95 2,6 cents na suite); boa decisão de vozeamento. | GPL; API de arquivo inteiro; por janela perde continuidade (22,3% de falso positivo no silêncio real; 83 saltos); erro de oitava na borda superior. |
@@ -367,10 +419,10 @@ comparável ao do transporte local e precisa ser tratado antes de qualquer migra
    para 60 cents apenas no caso de modulação rápida (5,5 Hz). Se o produto precisa
    exibir vibrato, reduzir a janela do filtro ou aplicar a mediana apenas ao estado, não
    à frequência.
-3. **Corrigir o subharmônico de onset no YIN.** Em 2 de 7 onsets o detector emite um
-   quadro em metade da nota antes de corrigir. O tracker evita o salto consecutivo, mas
-   não o primeiro quadro errado. A correção deve ser no estimador (ou um hold de um
-   quadro no tracker), não um limiar de confiança mais alto.
+3. **Corrigir o subharmônico de onset no YIN (feito nesta rodada).** Em 2 de 7
+   onsets o detector emitia um quadro em metade da nota antes de corrigir. A correção
+   foi aplicada no estimador, com evidência espectral (seção 7.2), e não como um
+   limiar de confiança mais alto; o tracker continua apenas como segunda camada.
 4. **Manter o pYIN offline como referência de continuidade, com gate de energia.** Ele
    não gera saltos de oitava, mas aceita o hum de 65–78 Hz do silêncio em 7,1% dos
    quadros. O fluxo offline deve aplicar um piso de energia antes de aceitar `voiced`.
@@ -401,7 +453,7 @@ comparável ao do transporte local e precisa ser tratado antes de qualquer migra
    swift-f0 em ONNX Runtime Web, medindo bundle, latência e paridade numérica.
 6. Só promover o novo detector quando ele superar a linha de base em acerto e em falso
    positivo, sem piorar o p95 de latência. O critério de onset deve incluir a taxa de
-   subharmônicos de ataque (hoje 2 de 7) e a latência de 128–332 ms, não só o erro em
+   subharmônicos de ataque (hoje 0 de 7) e a latência de 128–332 ms, não só o erro em
    regime permanente.
 
 ## 12. Reprodução

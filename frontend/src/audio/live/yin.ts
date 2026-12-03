@@ -31,6 +31,15 @@ const SUBHARMONIC_PERIODICITY_TOLERANCE = 0.1
 const SUBHARMONIC_MAX_STEPS = 3
 const SUBHARMONIC_LAG_TOLERANCE = 0.04
 /**
+ * Um candidato em T/2 que é period doubling não tem série harmônica própria:
+ * o terceiro harmônico do candidato (3f) é praticamente vazio, enquanto o
+ * dobro da frequência (2f) concentra a energia. Já uma nota grave legítima,
+ * mesmo com fundamental fraca, mantém 3f audível. O limiar separa os ataques
+ * reais (0,05–0,12) de notas graves sintéticas (0,25–0,30).
+ */
+const PERIOD_DOUBLING_ODD_RATIO = 0.18
+
+/**
  * Ao desempatar candidatos, preferimos o menor lag (a frequência mais aguda).
  * A tolerância precisa cobrir o erro de grade de amostragem: para notas agudas
  * com período não inteiro (ex.: 988 Hz, período 22,32), o vale em 3T se alinha
@@ -84,6 +93,32 @@ export interface YinResult {
   noiseFloorDbfs: number
   activityThresholdDbfs: number
   quietThresholdDbfs: number
+}
+
+/**
+ * Evidência para decidir se o candidato em T/2 é period doubling (dobro do
+ * período) ou uma nota grave real. Exportada para testar a regra sem depender
+ * de uma gravação específica.
+ */
+export interface OctaveEvidence {
+  lowPeriodicity: number
+  highPeriodicity: number
+  lowMagnitude: number
+  highMagnitude: number
+  lowPeakRatio: number
+  highPeakRatio: number
+  oddRatio: number
+}
+
+export function shouldResolvePeriodDoubling(evidence: OctaveEvidence): boolean {
+  return (
+    evidence.highPeriodicity >= EXIT_PERIODICITY &&
+    evidence.highPeriodicity >= evidence.lowPeriodicity - SUBHARMONIC_PERIODICITY_TOLERANCE &&
+    evidence.highMagnitude >= evidence.lowMagnitude * SUBHARMONIC_ENERGY_RATIO &&
+    evidence.lowPeakRatio < SUBHARMONIC_PEAK_RATIO &&
+    evidence.highPeakRatio >= SUBHARMONIC_PEAK_RATIO &&
+    evidence.oddRatio < PERIOD_DOUBLING_ODD_RATIO
+  )
 }
 
 // YIN cumulative mean normalized difference (de Cheveigné and Kawahara, 2002).
@@ -247,6 +282,42 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
     return best
   }
 
+  // Onset period doubling: the waveform can repeat every two periods, so the
+  // trough at 2T looks more periodic than the one at T and the low trough wins.
+  // Unlike a real low note, the double-period candidate has no spectral peak of
+  // its own, the octave above does, and its odd harmonics (3f) are empty. A
+  // genuine low note keeps its harmonic series even when the fundamental is
+  // weaker than the second harmonic.
+  function findPeriodDoubling(
+    window: Float32Array,
+    troughs: Trough[],
+    chosen: Trough,
+  ): Trough | null {
+    if (chosen.hz * 2 > maxHz) return null
+    const targetLag = chosen.lag / 2
+    const tolerance = Math.max(2, targetLag * SUBHARMONIC_LAG_TOLERANCE)
+    let best: Trough | null = null
+    for (const trough of troughs) {
+      if (!inRange(trough.hz)) continue
+      if (Math.abs(trough.lag - targetLag) > tolerance) continue
+      if (best === null || trough.periodicity > best.periodicity) best = trough
+    }
+    if (best === null) return null
+    const evidence: OctaveEvidence = {
+      lowPeriodicity: chosen.periodicity,
+      highPeriodicity: best.periodicity,
+      lowMagnitude: magnitude(window, chosen.hz),
+      highMagnitude: magnitude(window, best.hz),
+      lowPeakRatio: peakRatio(window, chosen.hz),
+      highPeakRatio: peakRatio(window, best.hz),
+      oddRatio:
+        chosen.hz * 3 >= rate / 2
+          ? Number.POSITIVE_INFINITY
+          : magnitude(window, chosen.hz * 3) / Math.max(1e-12, magnitude(window, chosen.hz * 2)),
+    }
+    return shouldResolvePeriodDoubling(evidence) ? best : null
+  }
+
   function estimate(window: Float32Array): YinResult {
     const centralDbfs = rmsDbfs(window, energyStart, energyLength)
     const fullDbfs = rmsDbfs(window, 0, windowSize)
@@ -370,6 +441,8 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
     }
 
     let chosen = bestInRange
+    const doubling = findPeriodDoubling(window, troughs, chosen)
+    if (doubling !== null) chosen = doubling
     for (let step = 0; step < SUBHARMONIC_MAX_STEPS; step++) {
       const subharmonic = findSubharmonic(troughs, chosen)
       if (subharmonic === null) break

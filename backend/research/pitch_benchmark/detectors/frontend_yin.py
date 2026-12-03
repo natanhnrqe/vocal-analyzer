@@ -37,6 +37,12 @@ SUBHARMONIC_PEAK_RATIO = 2.0
 SUBHARMONIC_PERIODICITY_TOLERANCE = 0.1
 SUBHARMONIC_MAX_STEPS = 3
 SUBHARMONIC_LAG_TOLERANCE = 0.04
+# Um candidato em T/2 que é period doubling não tem série harmônica própria:
+# o terceiro harmônico do candidato (3f) é praticamente vazio, enquanto o dobro
+# da frequência (2f) concentra a energia. Já uma nota grave legítima, mesmo com
+# fundamental fraca, mantém 3f audível. O limiar separa os ataques reais
+# (0,05-0,12) de notas graves sintéticas (0,25-0,30).
+PERIOD_DOUBLING_ODD_RATIO = 0.18
 PRIMARY_TIE_TOLERANCE = 0.06
 FREQUENCY_BOUNDARY_TOLERANCE_HZ = 0.5
 
@@ -189,6 +195,53 @@ class YinEstimator:
             and hz <= self.max_hz + FREQUENCY_BOUNDARY_TOLERANCE_HZ
         )
 
+    def _find_period_doubling(
+        self, window: np.ndarray, troughs: list[Trough], chosen: Trough
+    ) -> Trough | None:
+        """Candidato em 2x a frequência quando o escolhido é o dobro do período.
+
+        No ataque, a forma de onda pode repetir a cada 2T e o vale em 2T fica
+        mais periódico que o vale em T. Diferente de uma nota grave real, o
+        candidato em T/2 não tem pico espectral próprio, a energia está em 2x e
+        o terceiro harmônico (3f) é vazio. Uma nota grave legítima mantém a
+        série harmônica mesmo com fundamental fraca.
+        """
+        if chosen.hz * 2 > self.max_hz:
+            return None
+        target_lag = chosen.lag / 2.0
+        tolerance = max(2.0, target_lag * SUBHARMONIC_LAG_TOLERANCE)
+        best: Trough | None = None
+        for trough in troughs:
+            if not self._in_range(trough.hz):
+                continue
+            if abs(trough.lag - target_lag) > tolerance:
+                continue
+            if trough.periodicity < EXIT_PERIODICITY:
+                continue
+            if trough.periodicity < chosen.periodicity - SUBHARMONIC_PERIODICITY_TOLERANCE:
+                continue
+            if best is None or trough.periodicity > best.periodicity:
+                best = trough
+        if best is None:
+            return None
+        low_magnitude = self._magnitude(window, chosen.hz)
+        high_magnitude = self._magnitude(window, best.hz)
+        if high_magnitude < low_magnitude * SUBHARMONIC_ENERGY_RATIO:
+            return None
+        if self._peak_ratio(window, chosen.hz) >= SUBHARMONIC_PEAK_RATIO:
+            return None
+        if self._peak_ratio(window, best.hz) < SUBHARMONIC_PEAK_RATIO:
+            return None
+        third = chosen.hz * 3.0
+        if third >= self.rate / 2:
+            return None
+        odd_ratio = self._magnitude(window, third) / max(
+            1e-12, self._magnitude(window, chosen.hz * 2.0)
+        )
+        if odd_ratio >= PERIOD_DOUBLING_ODD_RATIO:
+            return None
+        return best
+
     def _find_subharmonic(self, troughs: list[Trough], chosen: Trough) -> Trough | None:
         target_lag = chosen.lag * 2.0
         tolerance = max(2.0, target_lag * SUBHARMONIC_LAG_TOLERANCE)
@@ -339,6 +392,9 @@ class YinEstimator:
                 )
 
         chosen = best_in_range
+        doubling = self._find_period_doubling(window, troughs, chosen)
+        if doubling is not None:
+            chosen = doubling
         for _ in range(SUBHARMONIC_MAX_STEPS):
             subharmonic = self._find_subharmonic(troughs, chosen)
             if subharmonic is None:
@@ -466,7 +522,10 @@ class FrontendYinDetector:
         return DetectorInfo(
             name="frontend-live" if self._tracker_enabled else "frontend-yin",
             engine="TypeScript (port Python)",
-            method=f"YIN+CMNDF, piso adaptativo, histerese, correção de subharmônico{suffix}",
+            method=(
+                "YIN+CMNDF, piso adaptativo, histerese, correção de "
+                f"subharmônico/period doubling{suffix}"
+            ),
             license="Não definida (repositório sem LICENSE)",
             causal=True,
             requires="Nenhuma dependência extra",
