@@ -84,6 +84,35 @@ def test_vibrato_stays_a_single_note_around_its_center() -> None:
     assert notes[0].duration_seconds > 0.9
 
 
+def test_slow_vibrato_does_not_become_a_semitone_sequence() -> None:
+    frames = []
+    for index in range(200):
+        time_seconds = index * STEP_SECONDS
+        cents = 50 * math.sin(2 * math.pi * 2 * time_seconds)
+        frames.append(frame(time_seconds, 440.0 * 2 ** (cents / 1200)))
+
+    notes = segment_notes(frames)
+
+    assert len(notes) == 1
+    assert notes[0].midi == 69
+    assert notes[0].start_seconds == pytest.approx(0.0)
+    assert notes[0].end_seconds == pytest.approx(1.99)
+
+
+def test_repeated_pitch_with_another_note_between_does_not_overlap() -> None:
+    frames = sequence(
+        (0.0, 0.5, 440.0),
+        (0.5, 0.9, 523.2511306011972),
+        (0.9, 1.3, 440.0),
+    )
+
+    notes = segment_notes(frames)
+
+    assert [note.midi for note in notes] == [69, 72, 69]
+    for index in range(1, len(notes)):
+        assert notes[index].start_seconds >= notes[index - 1].end_seconds
+
+
 def test_glissando_does_not_fragment_into_semitone_notes() -> None:
     frames = []
     for index in range(100):

@@ -32,6 +32,10 @@ from app.audio_engine.contracts import NoteEvent, PitchFrame
 from app.audio_engine.notes import CENTS_PER_SEMITONE, frequency_to_midi
 
 _TIME_EPSILON: Final = 1e-9
+#: Janela longa o bastante para cobrir um ciclo completo de vibrato lento
+#: (1,5-3 Hz). O deslocamento de meio ciclo, isolado pela janela curta, parece
+#: uma mudança real de altura; a janela longa vê a volta ao centro.
+_VIBRATO_WINDOW_SECONDS: Final = 0.6
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +48,10 @@ class SegmentationConfig:
       musicais curtas.
     - ``smoothing_seconds=0.10``: mediana curta reduz jitter de frame sem
       borrar uma transição inteira.
-    - ``drift_window_seconds=0.20``: cobre o período de vibrato típico
-      (5-7 Hz). Em uma volta completa, o deslocamento líquido é próximo de zero.
+    - ``drift_window_seconds=0.20``: janela curta, mantém o ataque responsivo. A
+      estabilidade também é aceita por uma janela longa interna (0,60 s), que cobre
+      um ciclo completo de vibrato lento (1,5-3 Hz); o deslocamento de meio ciclo,
+      isolado pela janela curta, pareceria uma mudança real de altura.
     - ``max_drift_cents_per_second=150``: rejeita um glissando contínuo
       (≥ 2 semitons/s) como "nota estável", mas aceita vibrato. Um glide muito
       lento pode virar uma única nota; isso é preferível a dezenas de fragmentos.
@@ -188,17 +194,22 @@ def _stable_flags(
     smoothed: Sequence[float],
     config: SegmentationConfig,
 ) -> list[bool]:
-    flags: list[bool] = []
-    for index in range(len(times)):
-        lo, hi = _window_indices(times, index, config.drift_window_seconds)
+    def stable_at(index: int, width_seconds: float) -> bool:
+        lo, hi = _window_indices(times, index, width_seconds)
         if hi - lo < 2:
-            flags.append(False)
-            continue
+            return False
         span = times[hi - 1] - times[lo]
         drift = (smoothed[hi - 1] - smoothed[lo]) * CENTS_PER_SEMITONE / span if span > 0 else 0.0
         spread = (max(smoothed[lo:hi]) - min(smoothed[lo:hi])) * CENTS_PER_SEMITONE
+        return abs(drift) <= config.max_drift_cents_per_second and spread <= config.max_spread_cents
+
+    flags: list[bool] = []
+    for index in range(len(times)):
+        # A janela curta mantém o ataque responsivo; a longa cobre o ciclo do
+        # vibrato lento. Uma rampa real falha nas duas porque não volta ao centro.
         flags.append(
-            abs(drift) <= config.max_drift_cents_per_second and spread <= config.max_spread_cents
+            stable_at(index, config.drift_window_seconds)
+            or stable_at(index, _VIBRATO_WINDOW_SECONDS)
         )
     return flags
 
@@ -252,13 +263,56 @@ def _assign_samples(
 ) -> list[list[int]]:
     assigned: list[list[int]] = [[] for _ in cores]
     radius = config.note_change_cents / CENTS_PER_SEMITONE
+    previous = -1
+    next_core = 0
+
     for index, midi in enumerate(midis):
-        nearest = min(
-            range(len(cores)), key=lambda core_index: abs(midi - cores[core_index].center_midi)
-        )
-        if abs(midi - cores[nearest].center_midi) <= radius:
-            assigned[nearest].append(index)
+        # Os núcleos são disjuntos no tempo. Um frame dentro de um núcleo
+        # pertence àquela nota mesmo que outro núcleo com a mesma altura exista
+        # segundos depois; sem essa localidade, notas repetidas compartilhavam
+        # um centro e geravam blocos sobrepostos pela frase inteira. Frames de
+        # transição vão para o núcleo vizinho mais próximo da altura.
+        while next_core < len(cores) and cores[next_core].end_index < index:
+            next_core += 1
+        if next_core < len(cores) and cores[next_core].start_index <= index:
+            previous = next_core
+            next_core += 1
+        if previous >= 0 and index <= cores[previous].end_index:
+            if abs(midi - cores[previous].center_midi) <= radius:
+                assigned[previous].append(index)
+            continue
+
+        candidates = []
+        if previous >= 0:
+            candidates.append(previous)
+        if next_core < len(cores):
+            candidates.append(next_core)
+        if not candidates:
+            continue
+
+        chosen = min(candidates, key=lambda core: abs(midi - cores[core].center_midi))
+        if abs(midi - cores[chosen].center_midi) <= radius:
+            assigned[chosen].append(index)
     return assigned
+
+
+def _split_assigned_runs(
+    indices: Sequence[int],
+    times: Sequence[float],
+    config: SegmentationConfig,
+) -> list[list[int]]:
+    groups: list[list[int]] = []
+    current: list[int] = []
+    for index in indices:
+        if current:
+            previous = current[-1]
+            if times[index] - times[previous] > config.max_interruption_seconds + _TIME_EPSILON:
+                groups.append(current)
+                current = []
+        current.append(index)
+    if current:
+        groups.append(current)
+    return groups
 
 
 def _segment_run(run: Sequence[_Sample], config: SegmentationConfig) -> list[NoteEvent]:
@@ -278,28 +332,32 @@ def _segment_run(run: Sequence[_Sample], config: SegmentationConfig) -> list[Not
     assigned = _assign_samples(reliable_midis, cores, config)
     notes: list[NoteEvent] = []
     for indices in assigned:
-        if len(indices) < config.min_note_samples:
-            continue
-        first = indices[0]
-        last = indices[-1]
-        duration = times[last] - times[first]
-        if duration < config.min_note_seconds:
-            continue
-        frequencies = [
-            run[index].frequency_hz for index in indices if run[index].frequency_hz is not None
-        ]
-        if len(frequencies) < config.min_note_samples:
-            continue
-        confidences = [run[index].confidence for index in indices]
-        notes.append(
-            NoteEvent.from_frequency(
-                start_seconds=times[first],
-                end_seconds=times[last],
-                frequency_hz=median(frequencies),
-                confidence=fmean(confidences),
-                pitch_curve_hz=tuple(frequencies),
+        # A atribuição pode pular uma excursão profunda e voltar ao mesmo
+        # centro. A nota cobre apenas seus frames contíguos; caso contrário um
+        # bloco engoliria uma frase intermediária ou outra nota.
+        for group in _split_assigned_runs(indices, times, config):
+            if len(group) < config.min_note_samples:
+                continue
+            first = group[0]
+            last = group[-1]
+            duration = times[last] - times[first]
+            if duration < config.min_note_seconds:
+                continue
+            frequencies = [
+                run[index].frequency_hz for index in group if run[index].frequency_hz is not None
+            ]
+            if len(frequencies) < config.min_note_samples:
+                continue
+            confidences = [run[index].confidence for index in group]
+            notes.append(
+                NoteEvent.from_frequency(
+                    start_seconds=times[first],
+                    end_seconds=times[last],
+                    frequency_hz=median(frequencies),
+                    confidence=fmean(confidences),
+                    pitch_curve_hz=tuple(frequencies),
+                )
             )
-        )
     return notes
 
 

@@ -212,6 +212,12 @@ Decisão central: o fluxo de áudio ao vivo **não** envia amostras continuament
 servidor. O servidor só recebe um arquivo fechado quando uma análise mais pesada for
 solicitada.
 
+O monitor de pitch ao vivo tem um fluxo próprio dentro do navegador
+(`AudioWorklet → Worker YIN → tracker → histórico → segmentação → Canvas`). As camadas
+de pitch bruto, rastreado, apresentado e de eventos musicais são separadas; o
+detalhamento e as métricas temporais estão em
+[15-representacao-notas-ao-vivo.md](15-representacao-notas-ao-vivo.md).
+
 ## 7. Fluxo de importação de arquivos
 
 ```mermaid

@@ -230,16 +230,20 @@ Etapas implementadas em `backend/app/audio_engine/segmentation.py` (função pur
    sequência; interrupções curtas são atravessadas.
 2. **Suavização** — mediana móvel de `smoothing_seconds` reduz jitter de frame sem
    borrar a transição inteira.
-3. **Estabilidade** — uma janela de `drift_window_seconds` (maior que um período de
-   vibrato) precisa ter deslocamento líquido abaixo de
-   `max_drift_cents_per_second` e dispersão abaixo de `max_spread_cents`. Vibrato
-   passa; um glissando contínuo não vira uma nota estável.
-4. **Núcleos e fusão** — trechos estáveis viram núcleos; núcleos próximos, com centros
-   a menos de `note_change_cents`, são fundidos.
-5. **Atribuição** — cada frame é associado ao núcleo mais próximo dentro do raio de
-   `note_change_cents`; frames de transição não criam notas espúrias.
+3. **Estabilidade** — uma janela curta de `drift_window_seconds` precisa ter
+   deslocamento líquido abaixo de `max_drift_cents_per_second` e dispersão abaixo de
+   `max_spread_cents`. A estabilidade também é aceita por uma janela longa interna de
+   0,60 s, que cobre um ciclo completo de vibrato lento (1,5–3 Hz); a janela curta
+   sozinha interpretaria meio ciclo como mudança real de altura. Vibrato passa; um
+   glissando contínuo não vira uma nota estável.
+4. **Núcleos e fusão** — trechos estáveis viram núcleos; núcleos próximos no tempo, com
+   centros a menos de `note_change_cents`, são fundidos.
+5. **Atribuição** — cada frame dentro de um núcleo pertence àquele núcleo; frames de
+   transição vão para o núcleo vizinho mais próximo em pitch. A atribuição é local no
+   tempo e os frames atribuídos são divididos em trechos contíguos, para que uma nota
+   repetida ou uma volta ao mesmo centro não engula as notas intermediárias.
 6. **Duração mínima** — notas com menos de `min_note_seconds` (ou
-   `min_note_samples` frames) são descartadas.
+   `min_note_samples` frames contíguos) são descartadas.
 7. **Agregação** — a nota usa a mediana das frequências, a média das confianças e
    preserva o contorno em `pitch_curve_hz`.
 
@@ -248,11 +252,12 @@ Etapas implementadas em `backend/app/audio_engine/segmentation.py` (função pur
 | `min_note_seconds` | 0,12 s | Duração mínima de uma nota musical. |
 | `min_note_samples` | 3 | Frames mínimos por nota. |
 | `smoothing_seconds` | 0,10 s | Largura da mediana móvel. |
-| `drift_window_seconds` | 0,20 s | Janela de avaliação de estabilidade. |
+| `drift_window_seconds` | 0,20 s | Janela curta de avaliação de estabilidade. |
+| janela de vibrato | 0,60 s | Janela longa interna que cobre vibrato lento; não é parâmetro do contrato. |
 | `max_drift_cents_per_second` | 150 | Rejeita glissando contínuo (≥ 2 semitons/s). |
 | `max_spread_cents` | 120 | Dispersão máxima do contorno suavizado. |
 | `note_change_cents` | 100 | Distância mínima entre centros de nota. |
-| `max_interruption_seconds` | 0,06 s | Interrupção curta tolerada sem quebrar a nota. |
+| `max_interruption_seconds` | 0,06 s | Interrupção curta tolerada sem quebrar a nota; também separa trechos atribuídos não contíguos. |
 
 Os parâmetros efetivos são gravados em `AnalysisResult.algorithm.parameters` com o
 prefixo `segmentation_`, permitindo reproduzir o resultado.
@@ -260,7 +265,10 @@ prefixo `segmentation_`, permitindo reproduzir o resultado.
 No monitor ao vivo, `frontend/src/audio/live/noteSegmentation.ts` espelha o mesmo
 algoritmo e os mesmos padrões. A última nota em andamento é marcada como provisória
 até que silêncio, incerteza ou troca de pitch confirmem seu fim; o piano roll a desenha
-com contorno tracejado. O histórico bruto e a curva contínua nunca são alterados.
+com contorno tracejado. O histórico bruto e a curva contínua nunca são alterados. A
+retenção de pitch da apresentação é apenas uma camada visual e não participa da
+segmentação. O fluxo completo e as métricas antes/depois estão em
+[15-representacao-notas-ao-vivo.md](15-representacao-notas-ao-vivo.md).
 
 ## 7. Representação de uma nota musical
 

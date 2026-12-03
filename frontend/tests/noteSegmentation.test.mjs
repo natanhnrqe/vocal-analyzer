@@ -80,6 +80,38 @@ test('mantém vibrato como uma única nota', () => {
   assert.ok(Math.abs(notes[0].cents) < 5)
 })
 
+test('vibrato lento não vira uma sequência de notas de semitom', () => {
+  const events = []
+  for (let index = 0; index < 200; index += 1) {
+    const timeSeconds = index * STEP
+    const cents = 50 * Math.sin(2 * Math.PI * 2 * timeSeconds)
+    events.push(observation(timeSeconds, 440 * 2 ** (cents / 1200)))
+  }
+
+  const notes = segmentLiveNotes(events, 2.2)
+
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].midi, 69)
+  close(notes[0].startSeconds, 0)
+  close(notes[0].endSeconds, 1.99)
+})
+
+test('notas repetidas com outra nota no meio não se sobrepõem', () => {
+  const events = sequence([0, 0.5, 440], [0.5, 0.9, 523.2511306011972], [0.9, 1.3, 440])
+  const notes = segmentLiveNotes(events, 1.4)
+
+  assert.deepEqual(
+    notes.map((note) => note.midi),
+    [69, 72, 69],
+  )
+  for (let index = 1; index < notes.length; index += 1) {
+    assert.ok(
+      notes[index].startSeconds >= notes[index - 1].endSeconds,
+      `nota ${index} começa antes do fim da anterior`,
+    )
+  }
+})
+
 test('não fragmenta um glissando em notas de semitom', () => {
   const events = []
   for (let index = 0; index < 100; index += 1) {

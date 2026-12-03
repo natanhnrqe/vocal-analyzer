@@ -38,6 +38,8 @@ export const DEFAULT_SEGMENTATION_CONFIG: SegmentationConfig = {
 
 const CENTS_PER_SEMITONE = 100
 const TIME_EPSILON = 1e-9
+/** Long enough to cover a full cycle of slow vibrato (1.5-3 Hz). */
+const VIBRATO_WINDOW_SECONDS = 0.6
 const A4_FREQUENCY_HZ = 440
 const A4_MIDI = 69
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'] as const
@@ -208,13 +210,19 @@ function stableFlags(
   config: SegmentationConfig,
 ): boolean[] {
   return times.map((_, index) => {
-    const [lo, hi] = windowIndices(times, index, config.driftWindowSeconds)
-    if (hi - lo < 2) return false
-    const span = times[hi - 1] - times[lo]
-    const drift = span > 0 ? ((smoothed[hi - 1] - smoothed[lo]) * CENTS_PER_SEMITONE) / span : 0
-    const slice = smoothed.slice(lo, hi)
-    const spread = (Math.max(...slice) - Math.min(...slice)) * CENTS_PER_SEMITONE
-    return Math.abs(drift) <= config.maxDriftCentsPerSecond && spread <= config.maxSpreadCents
+    const stableAt = (widthSeconds: number) => {
+      const [lo, hi] = windowIndices(times, index, widthSeconds)
+      if (hi - lo < 2) return false
+      const span = times[hi - 1] - times[lo]
+      const drift = span > 0 ? ((smoothed[hi - 1] - smoothed[lo]) * CENTS_PER_SEMITONE) / span : 0
+      const slice = smoothed.slice(lo, hi)
+      const spread = (Math.max(...slice) - Math.min(...slice)) * CENTS_PER_SEMITONE
+      return Math.abs(drift) <= config.maxDriftCentsPerSecond && spread <= config.maxSpreadCents
+    }
+    // A short window keeps the onset responsive; a longer one covers a full
+    // cycle of slow vibrato (1.5-3 Hz), whose half-cycle otherwise looks like a
+    // real pitch drift. Real ramps fail both because they never return.
+    return stableAt(config.driftWindowSeconds) || stableAt(VIBRATO_WINDOW_SECONDS)
   })
 }
 
@@ -269,14 +277,39 @@ function assignSamples(
 ): number[][] {
   const assigned: number[][] = cores.map(() => [])
   const radius = config.noteChangeCents / CENTS_PER_SEMITONE
+  let previous = -1
+  let next = 0
+
   midis.forEach((midi, index) => {
-    let nearest = 0
-    for (let core = 1; core < cores.length; core += 1) {
-      if (Math.abs(midi - cores[core].centerMidi) < Math.abs(midi - cores[nearest].centerMidi)) {
-        nearest = core
+    // Core runs are disjoint in time. A frame inside a run belongs to that
+    // note even if another run of the same pitch exists seconds later; without
+    // this locality, repeated notes shared a center and produced overlapping
+    // blocks spanning the whole phrase. Transition frames go to the closest
+    // neighbouring run by pitch.
+    while (next < cores.length && cores[next].endIndex < index) next += 1
+    if (next < cores.length && cores[next].startIndex <= index) {
+      previous = next
+      next += 1
+    }
+    if (previous >= 0 && index <= cores[previous].endIndex) {
+      if (Math.abs(midi - cores[previous].centerMidi) <= radius) assigned[previous].push(index)
+      return
+    }
+    const candidates: number[] = []
+    if (previous >= 0) candidates.push(previous)
+    if (next < cores.length) candidates.push(next)
+    if (candidates.length === 0) return
+
+    let chosen = candidates[0]
+    let chosenDistance = Math.abs(midi - cores[chosen].centerMidi)
+    for (const candidate of candidates.slice(1)) {
+      const distance = Math.abs(midi - cores[candidate].centerMidi)
+      if (distance < chosenDistance) {
+        chosen = candidate
+        chosenDistance = distance
       }
     }
-    if (Math.abs(midi - cores[nearest].centerMidi) <= radius) assigned[nearest].push(index)
+    if (chosenDistance <= radius) assigned[chosen].push(index)
   })
   return assigned
 }
@@ -306,26 +339,51 @@ function segmentRun(run: readonly Sample[], config: SegmentationConfig): Segment
   const assigned = assignSamples(midis, cores, config)
   const notes: SegmentedNote[] = []
   for (const indices of assigned) {
-    if (indices.length < config.minNoteSamples) continue
-    const first = indices[0]
-    const last = indices[indices.length - 1]
-    if (times[last] - times[first] < config.minNoteSeconds) continue
-    const frequencies = indices.map((index) => run[index].frequencyHz as number)
-    const frequencyHz = median(frequencies)
-    const description = describeNote(frequencyHz)
-    if (description.midi < 0 || description.midi > 127) continue
-    const confidence =
-      indices.reduce((sum, index) => sum + run[index].confidence, 0) / indices.length
-    notes.push({
-      startSeconds: times[first],
-      endSeconds: times[last],
-      frequencyHz,
-      ...description,
-      confidence,
-      provisional: false,
-    })
+    // Assignment can jump over a deep excursion and come back to the same
+    // center. A note must cover only its own contiguous frames; otherwise one
+    // block would swallow an intervening phrase (or a different note).
+    for (const group of splitAssignedRuns(indices, times, config)) {
+      if (group.length < config.minNoteSamples) continue
+      const first = group[0]
+      const last = group[group.length - 1]
+      if (times[last] - times[first] < config.minNoteSeconds) continue
+      const frequencies = group.map((index) => run[index].frequencyHz as number)
+      const frequencyHz = median(frequencies)
+      const description = describeNote(frequencyHz)
+      if (description.midi < 0 || description.midi > 127) continue
+      const confidence = group.reduce((sum, index) => sum + run[index].confidence, 0) / group.length
+      notes.push({
+        startSeconds: times[first],
+        endSeconds: times[last],
+        frequencyHz,
+        ...description,
+        confidence,
+        provisional: false,
+      })
+    }
   }
   return notes
+}
+
+function splitAssignedRuns(
+  indices: readonly number[],
+  times: readonly number[],
+  config: SegmentationConfig,
+): number[][] {
+  const groups: number[][] = []
+  let current: number[] = []
+  for (const index of indices) {
+    if (current.length > 0) {
+      const previous = current[current.length - 1]
+      if (times[index] - times[previous] > config.maxInterruptionSeconds + TIME_EPSILON) {
+        groups.push(current)
+        current = []
+      }
+    }
+    current.push(index)
+  }
+  if (current.length > 0) groups.push(current)
+  return groups
 }
 
 /**
