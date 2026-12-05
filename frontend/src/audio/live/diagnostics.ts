@@ -8,7 +8,16 @@
 
 export type DetectionState = 'tracking' | 'quiet' | 'uncertain'
 
-export type DetectionReason = 'quiet-energy' | 'no-trough' | 'out-of-range' | 'octave-pending'
+export type DetectionReason =
+  | 'quiet-energy'
+  | 'no-trough'
+  | 'out-of-range'
+  | 'low-periodicity'
+  | 'pitch-change'
+  | 'confirming'
+  | 'octave-pending'
+
+export type AcceptanceReason = 'strong' | 'confirmed' | 'confirming'
 
 export interface FrameDiagnostics {
   timeSeconds: number
@@ -23,6 +32,16 @@ export interface FrameDiagnostics {
   rawHz: number | null
   candidateHz: number | null
   candidateLag: number | null
+  /** Periodicity of the best in-range trough before octave correction. */
+  candidatePeriodicity: number
+  /** Periodicity of the trough actually reported after octave correction. */
+  chosenPeriodicity: number
+  /** Last accepted pitch before this frame. */
+  previousHz: number | null
+  /** Distance from the previous accepted pitch, when both exist. */
+  centsFromPrevious: number | null
+  /** How the frame was accepted; null when it was rejected. */
+  acceptedBy: AcceptanceReason | null
   maxHz: number
   noiseFloorDbfs: number
   activityThresholdDbfs: number
@@ -43,6 +62,8 @@ export interface DistributionStats {
 export interface SessionDiagnosticsSnapshot {
   frames: number
   states: Record<DetectionState, number>
+  /** Rejection/acceptance reasons observed, including `octave-pending`. */
+  reasons: Record<DetectionReason, number>
   transitions: {
     trackingToUncertain: number
     uncertainToTracking: number
@@ -115,8 +136,22 @@ function createHistogram(min: number, max: number, bins: number) {
   return { add, stats, reset }
 }
 
+const REASONS: readonly DetectionReason[] = [
+  'quiet-energy',
+  'no-trough',
+  'out-of-range',
+  'low-periodicity',
+  'pitch-change',
+  'confirming',
+  'octave-pending',
+]
+
 export function createSessionDiagnostics() {
   const states: Record<DetectionState, number> = { tracking: 0, quiet: 0, uncertain: 0 }
+  const reasons = Object.fromEntries(REASONS.map((reason) => [reason, 0])) as Record<
+    DetectionReason,
+    number
+  >
   const transitions: SessionDiagnosticsSnapshot['transitions'] = {
     trackingToUncertain: 0,
     uncertainToTracking: 0,
@@ -148,6 +183,7 @@ export function createSessionDiagnostics() {
   function record(frame: FrameDiagnostics) {
     frames++
     states[frame.state]++
+    if (frame.reason !== null) reasons[frame.reason]++
     if (previous !== null && previous !== frame.state) {
       if (previous === 'tracking' && frame.state === 'uncertain') transitions.trackingToUncertain++
       else if (previous === 'uncertain' && frame.state === 'tracking')
@@ -184,6 +220,7 @@ export function createSessionDiagnostics() {
     return {
       frames,
       states: { ...states },
+      reasons: { ...reasons },
       transitions: { ...transitions },
       longestUncertainRun,
       longestUncertainSeconds,
@@ -209,6 +246,7 @@ export function createSessionDiagnostics() {
     states.tracking = 0
     states.quiet = 0
     states.uncertain = 0
+    for (const reason of REASONS) reasons[reason] = 0
     transitions.trackingToUncertain = 0
     transitions.uncertainToTracking = 0
     transitions.trackingToQuiet = 0

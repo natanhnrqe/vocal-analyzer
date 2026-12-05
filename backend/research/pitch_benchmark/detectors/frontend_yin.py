@@ -60,6 +60,16 @@ NOISE_PERIODICITY = 0.5
 STABLE_LEVEL_DB = 3.0
 LEVEL_EMA_WEIGHT = 0.05
 
+# Semear o piso com o ruído ambiente nos primeiros quadros. O piso inicial
+# conservador (-70 dBFS) protege uma nota que comece junto com a captura, mas
+# num microfone com ruído de sala em ~-56 dBFS ele mantém o monitor em
+# `uncertain` por ~0,5 s antes de adaptar. Como a adaptação é lenta de
+# propósito, os primeiros quadros com periodicidade claramente de ruído podem
+# fixar o piso no nível observado. O limite de nível evita engolir um ataque
+# audível, e a janela curta garante que isso nunca acontece durante o canto.
+BOOTSTRAP_FRAMES = 8
+BOOTSTRAP_SEED_MAX_DBFS = -45.0
+
 TRACKER_OCTAVE_TOLERANCE_CENTS = 80.0
 TRACKER_AGREEMENT_CENTS = 60.0
 TRACKER_RESET_MEDIAN_CENTS = 200.0
@@ -117,6 +127,7 @@ class YinEstimator:
         self.hysteresis_hz: float | None = None
         self.confirm_count = 0
         self.confirm_hz: float | None = None
+        self.frames_observed = 0
 
     def _magnitude(self, window: np.ndarray, hz: float) -> float:
         if hz <= 0 or hz >= self.rate / 2:
@@ -145,6 +156,18 @@ class YinEstimator:
         delta = level_dbfs - self.noise_floor_dbfs
         if delta <= 0:
             self._adapt_floor(level_dbfs, 0.0)
+            return
+        if (
+            self.frames_observed <= BOOTSTRAP_FRAMES
+            and periodicity < NOISE_PERIODICITY
+            and level_dbfs <= BOOTSTRAP_SEED_MAX_DBFS
+            and delta <= FLOOR_TRACK_RANGE_DB
+        ):
+            # Ruído de sala no início: fixa o piso no nível observado em vez de
+            # esperar dezenas de quadros de adaptação lenta. Só acontece antes de
+            # qualquer nota e apenas para níveis baixos. Não exige `stable`: a
+            # EMA ainda está convergindo nos primeiros quadros.
+            self.noise_floor_dbfs = min(MAX_NOISE_FLOOR_DBFS, max(MIN_NOISE_FLOOR_DBFS, level_dbfs))
             return
         if not stable or delta > FLOOR_TRACK_RANGE_DB:
             return
@@ -312,6 +335,7 @@ class YinEstimator:
         else:
             self.level_ema += (level_dbfs - self.level_ema) * LEVEL_EMA_WEIGHT
         stable = abs(level_dbfs - self.level_ema) <= STABLE_LEVEL_DB
+        self.frames_observed += 1
 
         enter_dbfs = self.noise_floor_dbfs + ACTIVITY_MARGIN_DB
         exit_dbfs = self.noise_floor_dbfs + QUIET_MARGIN_DB

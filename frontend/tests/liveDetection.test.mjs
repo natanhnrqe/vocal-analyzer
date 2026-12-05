@@ -267,6 +267,20 @@ test('classifies constant background noise as quiet after adaptation', () => {
   }
 })
 
+test('treats room noise at capture start as quiet instead of uncertain', () => {
+  for (const db of [-60, -56, -50]) {
+    const { events } = replay(noise(1.2, db, 13))
+    assert.ok(
+      events.filter((event) => event.state === 'uncertain').length <= 1,
+      `uncertain frames at ${db} dBFS`,
+    )
+    assert.ok(
+      events.slice(1).every((event) => event.state === 'quiet'),
+      `quiet after the first frame at ${db} dBFS`,
+    )
+  }
+})
+
 test('keeps a clearly audible non-periodic burst uncertain', () => {
   const { events } = replay(noise(0.4, -30, 12))
   assert.ok(events.length > 10)
@@ -356,10 +370,23 @@ test('attaches per-frame diagnostics and aggregates a session only when enabled'
     assert.equal(typeof diagnostics.noiseFloorDbfs, 'number')
     assert.ok(
       diagnostics.reason === null ||
-        ['quiet-energy', 'no-trough', 'out-of-range', 'octave-pending'].includes(
-          diagnostics.reason,
-        ),
+        [
+          'quiet-energy',
+          'no-trough',
+          'out-of-range',
+          'low-periodicity',
+          'pitch-change',
+          'confirming',
+          'octave-pending',
+        ].includes(diagnostics.reason),
     )
+    assert.equal(typeof diagnostics.candidatePeriodicity, 'number')
+    assert.equal(typeof diagnostics.chosenPeriodicity, 'number')
+    assert.ok(
+      diagnostics.acceptedBy === null ||
+        ['strong', 'confirmed', 'confirming'].includes(diagnostics.acceptedBy),
+    )
+    assert.ok(diagnostics.previousHz === null || typeof diagnostics.previousHz === 'number')
     if (event.state === 'tracking') assert.equal(typeof diagnostics.candidateHz, 'number')
   }
 

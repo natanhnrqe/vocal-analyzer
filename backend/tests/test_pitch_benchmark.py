@@ -115,6 +115,12 @@ class TestFrontendYinPort:
         assert all(frame.state == "quiet" for frame in frames)
         assert all(frame.frequency_hz is None for frame in frames)
 
+    def test_room_noise_at_capture_start_is_quiet(self) -> None:
+        frames = _analyze("frontend-yin", white_noise(1.2, RATE, dbfs=-56.0, seed=13))
+        assert frames
+        assert sum(frame.state == "uncertain" for frame in frames) <= 1
+        assert all(frame.state == "quiet" for frame in frames[1:])
+
     def test_white_noise_is_never_reported_as_note(self) -> None:
         frames = _analyze("frontend-yin", white_noise(2.0, RATE, dbfs=-40.0, seed=7))
         settled = [frame for frame in frames if frame.time_seconds >= 1.0]

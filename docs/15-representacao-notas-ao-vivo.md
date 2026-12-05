@@ -107,7 +107,29 @@ Ainda há fragmentação quando a oscilação é muito ampla e cruza um semitom 
 2 Hz com 80 cents, ou 1,5 Hz com 100 cents). Nesses casos o segmentador prefere não unir
 tudo, porque a mesma evidência poderia esconder uma mudança real de nota.
 
-### 3.3 Métricas objetivas
+### 3.3 Silêncio inicial aparecia como incerteza
+
+O estimador começa com piso de ruído conservador em -70 dBFS para não engolir uma nota
+que comece junto com a captura. Com ruído de sala em torno de -56 dBFS, esse piso
+mantinha o monitor `active` e sem vale periódico pelos primeiros ~0,5 s: 39 quadros
+`uncertain` antes de a adaptação lenta alcançar o ruído. Não era voz; era o piso
+inicial.
+
+Correção em `frontend/src/audio/live/yin.ts` e no espelho
+`backend/research/pitch_benchmark/detectors/frontend_yin.py`: nos primeiros 8 quadros
+(~96 ms), um quadro com periodicidade claramente de ruído (< 0,5) e nível baixo
+(≤ -45 dBFS) fixa o piso no nível observado, limitado ao teto de -48 dBFS. Uma nota
+real tem periodicidade alta e não semeia o piso; o limite de nível evita engolir um
+ataque audível; a janela curta garante que a semeadura nunca ocorre durante o canto.
+Na gravação real, os quadros `uncertain` dentro das janelas de silêncio caíram de 39
+para 0 (com 50 ms de guarda) e 685/685 quadros ficaram `quiet`.
+
+O diagnóstico por quadro também passou a registrar os motivos `low-periodicity`,
+`pitch-change` e `confirming`, a periodicidade do candidato e a do vale escolhido, o
+pitch aceito anterior e a distância em cents, além de como o quadro foi aceito. Esses
+campos e motivos são somente diagnóstico: não alteram a decisão de aceitação.
+
+### 3.4 Métricas objetivas
 
 `frontend/tests/liveNoteMetrics.test.mjs` reproduz a gravação real no pipeline do
 frontend, segmenta as notas e compara com a anotação:
@@ -153,6 +175,10 @@ mas não viram bloco. A cobertura de quadros do detector permanece 96,6%.
   glissando, semitons adjacentes, silêncio, lacuna de captura e notas repetidas com
   outra nota no meio.
 - `backend/tests/test_segmentation.py`: os mesmos cenários no segmentador autoritativo.
+- `frontend/tests/liveDetection.test.mjs`: tons puros, harmônicos, ruído, piso de ruído
+  no início da captura, period doubling e diagnósticos por quadro.
+- `backend/tests/test_pitch_benchmark.py`: equivalentes do porte Python, incluindo
+  silêncio, ruído branco e o piso no início da captura.
 - `frontend/tests/liveNoteMetrics.test.mjs`: regressão com a gravação real quando o WAV
   e a anotação estão presentes; caso contrário, o teste é pulado explicitamente.
 - `frontend/tests/liveChart.test.mjs`: blocos finalizados/provisórios, curva, retenção,

@@ -1,5 +1,5 @@
 import { LIVE_MIN_HZ } from './protocol.ts'
-import type { DetectionReason, DetectionState } from './diagnostics.ts'
+import type { AcceptanceReason, DetectionReason, DetectionState } from './diagnostics.ts'
 
 /**
  * Entrada em `tracking`: periodicity >= 0.84. Saída: periodicity < 0.78.
@@ -73,6 +73,17 @@ const FLOOR_FALL_DB_PER_FRAME = 2
 const NOISE_PERIODICITY = 0.5
 const STABLE_LEVEL_DB = 3
 const LEVEL_EMA_WEIGHT = 0.05
+/**
+ * Semear o piso com o ruído ambiente nos primeiros quadros. O piso inicial
+ * conservador (-70 dBFS) protege uma nota que comece junto com a captura, mas
+ * num microfone com ruído de sala em ~-56 dBFS ele mantém o monitor em
+ * `uncertain` por ~0,5 s antes de adaptar. Como a adaptação é lenta de
+ * propósito, os primeiros quadros com periodicidade claramente de ruído podem
+ * fixar o piso no nível observado. O limite de nível evita engolir um ataque
+ * audível, e a janela curta garante que isso nunca acontece durante o canto.
+ */
+const BOOTSTRAP_FRAMES = 8
+const BOOTSTRAP_SEED_MAX_DBFS = -45
 
 interface Trough {
   lag: number
@@ -90,9 +101,22 @@ export interface YinResult {
   fullRmsDbfs: number
   candidateHz: number | null
   candidateLag: number | null
+  candidatePeriodicity: number
+  chosenPeriodicity: number
+  previousHz: number | null
+  centsFromPrevious: number | null
+  acceptedBy: AcceptanceReason | null
   noiseFloorDbfs: number
   activityThresholdDbfs: number
   quietThresholdDbfs: number
+}
+
+interface ResultDetails {
+  candidatePeriodicity?: number
+  chosenPeriodicity?: number
+  previousHz?: number | null
+  centsFromPrevious?: number | null
+  acceptedBy?: AcceptanceReason | null
 }
 
 /**
@@ -142,8 +166,10 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
   let levelEma: number | null = null
   let tracking = false
   let hysteresisHz: number | null = null
+  let lastAcceptedHz: number | null = null
   let confirmCount = 0
   let confirmHz: number | null = null
+  let framesObserved = 0
 
   differences[0] = 1
 
@@ -153,8 +179,10 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
     levelEma = null
     tracking = false
     hysteresisHz = null
+    lastAcceptedHz = null
     confirmCount = 0
     confirmHz = null
+    framesObserved = 0
   }
 
   function rmsDbfs(window: Float32Array, start: number, length: number): number {
@@ -209,6 +237,19 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       adaptFloor(levelDbfs, 0)
       return
     }
+    if (
+      framesObserved <= BOOTSTRAP_FRAMES &&
+      periodicity < NOISE_PERIODICITY &&
+      levelDbfs <= BOOTSTRAP_SEED_MAX_DBFS &&
+      delta <= FLOOR_TRACK_RANGE_DB
+    ) {
+      // Ruído de sala no início: fixa o piso no nível observado em vez de
+      // esperar dezenas de quadros de adaptação lenta. Só acontece antes de
+      // qualquer nota e apenas para níveis baixos. Não exige `stable`: a EMA
+      // ainda está convergindo nos primeiros quadros.
+      noiseFloorDbfs = Math.min(MAX_NOISE_FLOOR_DBFS, Math.max(MIN_NOISE_FLOOR_DBFS, levelDbfs))
+      return
+    }
     if (!stable || delta > FLOOR_TRACK_RANGE_DB) return
     if (periodicity < NOISE_PERIODICITY) {
       adaptFloor(levelDbfs, FLOOR_RISE_DB_PER_FRAME)
@@ -227,6 +268,7 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
     fullDbfs: number,
     candidateHz: number | null,
     candidateLag: number | null,
+    details: ResultDetails = {},
   ): YinResult {
     return {
       state,
@@ -238,6 +280,16 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       fullRmsDbfs: fullDbfs,
       candidateHz,
       candidateLag,
+      candidatePeriodicity: details.candidatePeriodicity ?? 0,
+      chosenPeriodicity: details.chosenPeriodicity ?? 0,
+      previousHz: details.previousHz === undefined ? lastAcceptedHz : details.previousHz,
+      centsFromPrevious:
+        details.centsFromPrevious === undefined
+          ? candidateHz !== null && lastAcceptedHz !== null
+            ? 1200 * Math.log2(candidateHz / lastAcceptedHz)
+            : null
+          : details.centsFromPrevious,
+      acceptedBy: details.acceptedBy ?? null,
       noiseFloorDbfs,
       activityThresholdDbfs: noiseFloorDbfs + ACTIVITY_MARGIN_DB,
       quietThresholdDbfs: noiseFloorDbfs + QUIET_MARGIN_DB,
@@ -324,6 +376,7 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
     const levelDbfs = Math.max(centralDbfs, fullDbfs)
     levelEma = levelEma === null ? levelDbfs : levelEma + (levelDbfs - levelEma) * LEVEL_EMA_WEIGHT
     const stable = Math.abs(levelDbfs - levelEma) <= STABLE_LEVEL_DB
+    framesObserved++
 
     const enterDbfs = noiseFloorDbfs + ACTIVITY_MARGIN_DB
     const exitDbfs = noiseFloorDbfs + QUIET_MARGIN_DB
@@ -337,6 +390,7 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       adaptFloor(levelDbfs, FLOOR_QUIET_RISE_DB_PER_FRAME)
       tracking = false
       hysteresisHz = null
+      lastAcceptedHz = null
       confirmCount = 0
       confirmHz = null
       return result('quiet', null, 0, 'quiet-energy', levelDbfs, centralDbfs, fullDbfs, null, null)
@@ -457,9 +511,16 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       chosen = subharmonic
     }
 
+    const previousHz = lastAcceptedHz
+    const centsFromPrevious = previousHz === null ? null : 1200 * Math.log2(chosen.hz / previousHz)
     const nearPrevious =
       hysteresisHz !== null &&
-      Math.abs(1200 * Math.log2(chosen.hz / hysteresisHz)) <= HYSTERESIS_MAX_CENTS
+      centsFromPrevious !== null &&
+      Math.abs(centsFromPrevious) <= HYSTERESIS_MAX_CENTS
+    // O vale mais periódico é a evidência primária; a correção de oitava é
+    // validada separadamente por energia e picos espectrais. Usar a
+    // periodicidade do candidato corrigido rejeitava ataques válidos de
+    // period doubling, cujo vale em 2T é justamente o mais periódico.
     const strong = bestInRange.periodicity >= ENTER_PERIODICITY
     const confirmed = tracking && chosen.periodicity >= EXIT_PERIODICITY && nearPrevious
     const confirming =
@@ -474,9 +535,19 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       confirmCount = 0
       confirmHz = null
     }
-    const accepted = strong || confirmed || confirmCount >= CONFIRM_FRAMES
 
-    if (!accepted) {
+    let acceptedBy: AcceptanceReason | null = null
+    if (strong) acceptedBy = 'strong'
+    else if (confirmed) acceptedBy = 'confirmed'
+    else if (confirmCount >= CONFIRM_FRAMES) acceptedBy = 'confirming'
+
+    if (acceptedBy === null) {
+      const reason: DetectionReason =
+        tracking && !nearPrevious
+          ? 'pitch-change'
+          : !tracking && chosen.periodicity >= CONFIRM_PERIODICITY && confirmCount > 0
+            ? 'confirming'
+            : 'low-periodicity'
       adaptUncertainFloor(periodicity, levelDbfs, stable)
       tracking = false
       hysteresisHz = null
@@ -484,17 +555,25 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
         'uncertain',
         null,
         periodicity,
-        'no-trough',
+        reason,
         levelDbfs,
         centralDbfs,
         fullDbfs,
         bestInRange.hz,
         bestInRange.lag,
+        {
+          candidatePeriodicity: bestInRange.periodicity,
+          chosenPeriodicity: chosen.periodicity,
+          previousHz,
+          centsFromPrevious,
+          acceptedBy: null,
+        },
       )
     }
 
     tracking = true
     hysteresisHz = chosen.hz
+    lastAcceptedHz = chosen.hz
     confirmCount = 0
     confirmHz = null
     if (levelDbfs < noiseFloorDbfs) adaptFloor(levelDbfs, 0)
@@ -508,6 +587,13 @@ export function createYin(rate: number, windowSize: number, maxHz: number) {
       fullDbfs,
       chosen.hz,
       chosen.lag,
+      {
+        candidatePeriodicity: bestInRange.periodicity,
+        chosenPeriodicity: chosen.periodicity,
+        previousHz,
+        centsFromPrevious,
+        acceptedBy,
+      },
     )
   }
 
