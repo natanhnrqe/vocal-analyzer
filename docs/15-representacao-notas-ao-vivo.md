@@ -145,6 +145,61 @@ O casamento usa tolerância de 75 cents e pelo menos 20 ms de sobreposição. É
 referência de trechos estáveis, não uma transcrição nota a nota: trechos de passagem
 muito curtos podem não gerar núcleo estável.
 
+### 3.5 Transições e canto contínuo
+
+A pergunta desta etapa era se o monitor perde tracking durante o canto contínuo,
+sobretudo nas transições. A gravação real foi separada em dois tipos de transição:
+com pausa (a próxima nota começa mais de 60 ms depois do fim da anterior) e sem pausa
+(gap ≤ 60 ms, o caso do canto legato). A tabela usa os quadros na vizinhança de cada
+fronteira (±60 ms):
+
+| Transição | Quadros | tracking | uncertain | quiet |
+| --- | --- | --- | --- | --- |
+| Contígua (gap ≤ 60 ms) | 182 | **96,2%** | 3,8% | **0,0%** |
+| Com pausa (gap > 60 ms) | 1097 | 25,0% | 18,2% | 56,8% |
+
+As interrupções longas que pareciam perda de tracking coincidem com pausas reais da
+gravação. Por exemplo, `16,068–16,248 s` fica entre notas anotadas em `16,056` e
+`16,224`; `16,573–16,729 s` entre `16,428` e `16,716`; `11,958–12,054 s` entre
+`11,964` e `12,264`; `19,866–20,082 s` entre `19,764` e `20,064`. Nesses trechos o
+RMS cai 10–20 dB e os detectores de referência (pYIN e Praat) também ficam sem pitch.
+Não é o YIN rejeitando voz: é silêncio/articulação entre frases.
+
+Dentro das notas anotadas, 97,2% dos quadros ficam em `tracking`; os 2,8% restantes
+estão quase todos a 0–16% ou 92–100% da nota, isto é, na borda em que a janela de
+48 ms ainda contém a nota vizinha ou a pausa. A única exceção é um deslize rápido de
+altura em `8,53 s`, que ocupa três quadros (36 ms).
+
+Três alternativas foram medidas antes de qualquer alteração:
+
+1. **Janela menor.** Reavaliar com janela de 40 ms e 36 ms não aumentou o tracking em
+   transições (53,7% → 53,7% → 53,5%) e não mudou o erro mediano das notas estáveis
+   (12,3 → 12,4 → 12,5 cents). A incerteza vem do conteúdo (duas alturas na janela ou
+   energia baixa), não do comprimento da janela.
+2. **Confirmação mais curta.** `CONFIRM_FRAMES = 2` não alterou nenhum número: os
+   quadros `confirming` são isolados, não formam sequência de dois. A confirmação de
+   três quadros não é o gargalo.
+3. **Entrada mais frouxa.** Aceitar no primeiro quadro com periodicidade ≥ 0,78 ganha
+   ~1 quadro por transição contígua (96,2% → 96,7%), mas aceita quadros dentro de
+   pausas reais (tracking em pausa sobe de 25,0% para 25,6%): inventa pitch onde os
+   detectores de referência estão em silêncio. Baixar `ENTER_PERIODICITY` para 0,82
+   ganha o mesmo quadro sem mexer nas pausas, porém reduz a margem contra ruído
+   periódico e piora levemente o erro das notas (12,3 → 12,4 cents). Nenhum dos dois
+   compensa o risco.
+
+Conclusão: **o detector não estava perdendo tracking em canto contínuo nesta
+gravação**. A incerteza restante é pausa real ou a mistura inevitável de duas alturas
+na janela de 48 ms. Por isso nenhum limiar foi alterado; a garantia ficou travada em
+`frontend/tests/liveTransitions.test.mjs`, que exige tracking ≥ 90% e nenhum `quiet`
+nas transições contíguas, e impede preencher pausas reais com pitch.
+
+Se a perda aparecer no monitor com microfone real, o caminho para atribuí-la é abrir
+`?liveDiagnostics=1`: o console passa a mostrar, a cada segundo, `states`, `reasons`,
+`longestUncertainRun` e `noiseFloorDbfs`. Uma lacuna de captura aparece como evento
+`gap`/estado `missing` (e reinicia o piso de ruído), não como `uncertain`; pausa real
+aparece como `quiet`; mistura de duas notas aparece como `low-periodicity` com
+periodicidade entre ~0,5 e 0,8. Isso separa problema de captura, pausa e transição.
+
 ## 4. Antes e depois na gravação real
 
 | Métrica | Antes | Depois |
@@ -181,6 +236,9 @@ mas não viram bloco. A cobertura de quadros do detector permanece 96,6%.
   silêncio, ruído branco e o piso no início da captura.
 - `frontend/tests/liveNoteMetrics.test.mjs`: regressão com a gravação real quando o WAV
   e a anotação estão presentes; caso contrário, o teste é pulado explicitamente.
+- `frontend/tests/liveTransitions.test.mjs`: canto legato sintético com e sem vibrato
+  (tracking ≥ 95%, sem `quiet`, sem erro de oitava) e regressão de transições na
+  gravação real (contíguas mantêm tracking; pausas reais continuam silenciosas).
 - `frontend/tests/liveChart.test.mjs`: blocos finalizados/provisórios, curva, retenção,
   silêncio, incerteza e lacunas continuam desenhados como camadas distintas.
 
