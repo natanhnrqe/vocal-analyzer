@@ -148,7 +148,9 @@ muito curtos podem não gerar núcleo estável.
 ### 3.5 Transições e canto contínuo
 
 A pergunta desta etapa era se o monitor perde tracking durante o canto contínuo,
-sobretudo nas transições. A gravação real foi separada em dois tipos de transição:
+sobretudo nas transições. A gravação real (WAV `singing_notes_2026-12-01.wav`,
+decode direto do AAC `WhatsApp Audio 2026-12-01 at 22.05.40.aac`; reexecutar sobre o
+AAC decodificado reproduz os mesmos números) foi separada em dois tipos de transição:
 com pausa (a próxima nota começa mais de 60 ms depois do fim da anterior) e sem pausa
 (gap ≤ 60 ms, o caso do canto legato). A tabela usa os quadros na vizinhança de cada
 fronteira (±60 ms):
@@ -169,6 +171,11 @@ Dentro das notas anotadas, 97,2% dos quadros ficam em `tracking`; os 2,8% restan
 estão quase todos a 0–16% ou 92–100% da nota, isto é, na borda em que a janela de
 48 ms ainda contém a nota vizinha ou a pausa. A única exceção é um deslize rápido de
 altura em `8,53 s`, que ocupa três quadros (36 ms).
+
+As notas da gravação são curtas (0,16–1,04 s) e separadas por pausas; os trechos
+contíguos reais são transições de 12 ms entre notas, não uma frase longa sem pausa.
+Por isso o legato realmente sustentado, sem vale de energia, é coberto pelo teste
+sintético de `frontend/tests/liveTransitions.test.mjs`.
 
 Três alternativas foram medidas antes de qualquer alteração:
 

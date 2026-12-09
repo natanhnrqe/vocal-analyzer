@@ -235,10 +235,13 @@ reamostragem.
 ## 7.1 Gravação real de canto (usuário)
 
 Em 01/12/2026 o usuário forneceu uma gravação de 27,86 s cantando algumas notas. O
-arquivo original é `WhatsApp Audio 2026-12-01 at 22.05.40.aac` (44,1 kHz, mono,
-AAC); para a análise ele foi convertido para WAV PCM 16 bits em
-`evaluation/recordings/singing/singing_notes_2026-12-01.wav` e reamostrado para
-24 kHz. A gravação não é versionada, como as demais fixtures reais; a anotação
+arquivo original é `WhatsApp Audio 2026-12-01 at 22.05.40.aac` (AAC-LC, 44,1 kHz,
+mono, ~99 kb/s); para a análise ele foi decodificado para WAV PCM 16 bits em
+`evaluation/recordings/singing/singing_notes_2026-12-01.wav` (44,1 kHz, mono) e a
+análise reamostra para 24 kHz. O WAV é o decode direto do AAC: contra o decode do
+`ffmpeg`, a correlação é 1,00000 e a diferença máxima é de 1 LSB, então os
+resultados abaixo valem para o AAC. A gravação não é versionada, como as demais
+fixtures reais; a anotação
 `research/pitch_benchmark/data/singing_annotations.json` é versionada.
 
 A anotação tem 33 trechos estáveis (111–171 Hz, A2–F3), sete onsets de energia e
@@ -258,6 +261,10 @@ aubio contra o consenso.
 | `aubio-yinfast` | 100,0 | 100,0 | 17,3 | 49 | 2,0 | 8,8 |
 | `praat-ac` | 99,4 | 22,3 | 0,1 | 83 | 1,6 | 6,7 |
 | `librosa-pyin` | 100,0 | 7,1 | 0,0 | 0 | 1,7 | 6,7 |
+
+Reexecutando esta análise diretamente sobre o AAC decodificado, os números são
+idênticos aos da tabela: `frontend-yin` e `frontend-live` em 96,6% de cobertura das
+notas, 0,0% de falso positivo no silêncio e 0 saltos de oitava.
 
 O tracker do frontend desloca a trilha em +1 quadro (12 ms), com MAE de 0,65 cents
 no alinhamento. A latência até o primeiro tracking após a energia subir fica entre
