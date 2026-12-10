@@ -3,6 +3,7 @@
 from fastapi import Request
 
 from app.core.config import Settings
+from app.services.reference_library import ReferenceLibraryService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -13,3 +14,8 @@ def get_app_settings(request: Request) -> Settings:
     isoladas.
     """
     return request.app.state.settings
+
+
+def get_reference_service(request: Request) -> ReferenceLibraryService:
+    """Serviço da biblioteca construído pela fábrica da aplicação."""
+    return request.app.state.reference_service

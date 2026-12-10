@@ -1,0 +1,87 @@
+/** Contratos HTTP da biblioteca de referências (espelho de app/schemas/reference.py). */
+
+export type DataSource = 'midi_import' | 'audio_extraction' | 'manual' | 'external'
+
+export type ProcessingStatus =
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'needs_review'
+
+export type ValidationState = 'unvalidated' | 'needs_review' | 'reviewed'
+
+export interface ReferenceAudio {
+  original_name: string
+  format: string
+  size_bytes: number
+  duration_seconds: number
+  sample_rate_hz: number
+  channels: number
+  checksum_sha256: string
+}
+
+export interface ReferenceNote {
+  id: string
+  midi: number
+  name: string
+  octave: number
+  frequency_hz: number
+  start_seconds: number
+  end_seconds: number
+  duration_seconds: number
+  confidence: number
+  source: DataSource
+  voice: number
+}
+
+export interface ReferenceNoteSequence {
+  notes: ReferenceNote[]
+  duration_seconds: number
+  source: DataSource
+  extraction_method: string | null
+  validation_state: ValidationState
+  created_at: string
+}
+
+export interface ReferenceTrackSummary {
+  id: string
+  title: string
+  artist: string | null
+  duration_seconds: number
+  bpm: number | null
+  key_signature: string | null
+  time_signature: string | null
+  processing_status: ProcessingStatus
+  data_source: DataSource
+  schema_version: number
+  created_at: string
+  updated_at: string
+  audio: ReferenceAudio
+}
+
+export interface ReferenceTrackDetail extends ReferenceTrackSummary {
+  note_sequence: ReferenceNoteSequence | null
+}
+
+export interface ReferenceTrackList {
+  items: ReferenceTrackSummary[]
+  total: number
+}
+
+export interface ReferenceMetadataPatch {
+  title?: string
+  artist?: string | null
+  bpm?: number | null
+  key_signature?: string | null
+  time_signature?: string | null
+}
+
+export interface ReferenceImportInput {
+  audio: File
+  title: string
+  artist?: string
+  bpm?: number | null
+  keySignature?: string
+  timeSignature?: string
+}

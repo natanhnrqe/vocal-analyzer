@@ -40,8 +40,9 @@ flowchart LR
 | Baixo acoplamento | Frontend conhece apenas contratos HTTP; motor de áudio não importa FastAPI. |
 | Alta coesão | Cada pacote do backend tem uma responsabilidade nomeada. |
 | Local-first | Captura e pré-processamento no cliente; servidor só recebe o necessário. |
-| Evolução incremental | Sem banco, sem IA e sem desktop na fase 0. |
+| Evolução incremental | Cada marco entrega uma fatia vertical testável; sem IA ou desktop antes da hora. |
 | Contratos explícitos | Schemas Pydantic e tipos TypeScript espelhados. |
+| Domínio independente | Modelos de referência não importam FastAPI, Pydantic nem SQLite. |
 
 ## 3. Camadas do frontend
 
@@ -73,9 +74,18 @@ backend/app/
 │   ├── router.py         # Agregador de routers
 │   └── routes/           # Endpoints por domínio
 ├── core/                 # Settings, contrato de erros, infraestrutura
+├── reference/            # Domínio puro da biblioteca de referências
+│   ├── models.py         # ReferenceTrack, ReferenceAudio, notas e enums
+│   ├── storage.py        # Áudio em filesystem, chaves seguras
+│   └── errors.py         # Erros de domínio
+├── persistence/          # SQLite, migrações e repositórios
+│   ├── database.py       # Conexão e PRAGMAs
+│   ├── migrations.py     # schema versionado (sem Alembic)
+│   └── reference_repository.py
 ├── schemas/              # Modelos Pydantic de request/response
-├── services/             # Casos de uso (orquestração)
+├── services/             # Casos de uso (análise e biblioteca)
 ├── audio_engine/         # DSP e teoria musical (sem HTTP)
+│   ├── audio.py          # Decodificação, formato e probe
 │   ├── contracts.py      # PitchFrame, NoteEvent, AnalysisResult (dataclasses)
 │   ├── metrics.py        # Erros em Hz/cents, vozeamento, erro de oitava
 │   ├── midi_export.py    # Notas segmentadas → arquivo MIDI padrão
@@ -86,11 +96,16 @@ backend/app/
 
 Regras de dependência:
 
-- `api` → `services` → `audio_engine`.
+- `api` → `services` → (`reference`, `persistence`, `audio_engine`).
+- `reference` não importa `fastapi`, `api`, `services`, `pydantic` nem SQLite.
+- `persistence` depende de `reference` e stdlib; não conhece HTTP.
 - `audio_engine` não importa `fastapi`, `api`, `services` nem `pydantic`.
 - `schemas` converte dataclasses de domínio em modelos Pydantic via `from_domain`.
 - `schemas` não contém lógica de negócio.
 - `core` não importa rotas.
+
+O modelo e os detalhes da biblioteca estão em
+[16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md).
 
 ### 4.1 Contratos de análise
 
@@ -131,6 +146,7 @@ src/services/api/
 ├── health.ts   # GET /health
 ├── midi.ts     # POST /analysis/midi (download binário)
 ├── pitch.ts    # GET /analysis/pitch/config e POST /analysis/pitch
+├── references.ts # CRUD da biblioteca de referências (multipart no upload)
 └── index.ts    # superfície pública do módulo
 ```
 
@@ -154,8 +170,10 @@ Toda chamada passa por `apiRequest` (JSON) ou `apiDownload` (binário), que:
 }
 ```
 
-Códigos atuais: `http_error`, `validation_error`, `internal_error`. Novos códigos devem
-ser estáveis e documentados.
+Códigos atuais: `http_error`, `validation_error`, `internal_error`,
+`reference_not_found`, `reference_notes_not_found`, `invalid_reference`,
+`empty_audio`, `invalid_reference_audio`, `audio_too_large`, `audio_too_long` e
+`reference_storage_error`. Novos códigos devem ser estáveis e documentados.
 
 ### 5.4 Endpoints implementados
 
@@ -169,18 +187,28 @@ ser estáveis e documentados.
 | GET | `/analysis/pitch/config` | Padrões do pYIN e limites do laboratório. |
 | POST | `/analysis/pitch` | Analisa um áudio e devolve frames, notas e parâmetros. |
 | POST | `/analysis/midi` | Recebe as notas já analisadas e devolve um arquivo `.mid`. |
+| GET | `/references` | Lista as músicas de referência da biblioteca. |
+| POST | `/references` | Importa um áudio e cria uma referência (multipart). |
+| GET | `/references/{id}` | Detalhe com áudio, metadados e notas esperadas. |
+| PATCH | `/references/{id}` | Atualiza os metadados editáveis. |
+| GET | `/references/{id}/status` | Consulta o estado de processamento. |
+| PUT | `/references/{id}/status` | Atualiza o estado de processamento. |
+| GET | `/references/{id}/notes` | Consulta a sequência de notas esperadas. |
+| DELETE | `/references/{id}` | Exclui a referência e o áudio associado. |
 
 ### 5.5 Endpoints futuros (não implementados)
 
-Planejados para o Marco 1, **ainda inexistentes**:
+Planejados, **ainda inexistentes**:
 
 | Método | Rota (proposta) | Uso |
 | --- | --- | --- |
 | POST | `/api/analyses` | Enviar áudio e iniciar uma análise persistida. |
 | GET | `/api/analyses/{id}` | Consultar status e resultado. |
+| GET | `/references/{id}/audio` | Reproduzir o áudio armazenado (Marco 2.2). |
 
-Esses contratos só devem ser implementados junto com persistência e fluxo assíncrono.
-A exportação MIDI atual é síncrona e parte das notas já presentes no frontend.
+Esses contratos só devem ser implementados junto com o fluxo assíncrono e a reprodução.
+A exportação MIDI atual é síncrona e parte das notas já presentes no frontend; a
+biblioteca de referências já persiste metadados e notas, mas ainda não as extrai.
 
 ## 6. Fluxo de gravação ao vivo
 
@@ -257,7 +285,7 @@ sequenceDiagram
 | Análise detalhada de arquivo | — | Sim | pYIN com Librosa/SciPy no Python. |
 | Separação de vocais (Demucs) | Não | Sim (futuro) | Pesado; Marco 2. |
 | Correção de pitch | Não | Sim (futuro) | Marco 3. |
-| Persistência de projetos | — | Futuro | PostgreSQL apenas quando necessário. |
+| Persistência de projetos | — | Futuro | SQLite local para a biblioteca de referências; PostgreSQL apenas se houver multiusuário. |
 
 ## 9. Empacotamento desktop (futuro)
 
@@ -289,6 +317,10 @@ O diretório `desktop/` contém apenas a documentação dessa etapa futura.
 | `VA_APP_VERSION` | `0.1.0` | Versão reportada. |
 | `VA_ENVIRONMENT` | `development` | Ambiente. |
 | `VA_CORS_ORIGINS` | `["http://localhost:5173","http://127.0.0.1:5173"]` | Origens permitidas (JSON). |
+| `VA_DATABASE_PATH` | `data/vocal_analyzer.sqlite3` | Banco SQLite da biblioteca. |
+| `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` | Diretório gerenciado dos áudios. |
+| `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` | Tamanho máximo do upload. |
+| `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` | Duração máxima do áudio. |
 
 As configurações são carregadas por `pydantic-settings` e armazenadas em
 `app.state.settings`, garantindo isolamento entre instâncias e testes.
@@ -327,10 +359,10 @@ entra na API e os áudios que avalia ficam fora do controle de versão.
 
 ## 13. O que ainda não existe
 
-- Banco de dados, ORM e migrações.
-- Autenticação e usuários.
-- Upload, armazenamento e análise de áudio via HTTP.
+- Usuários e autenticação (a biblioteca é local e sem contas).
+- Fluxo assíncrono de análise e armazenamento temporário de uploads de análise.
+- Extração de melodia, importação de MIDI e reprodução do áudio da referência.
 - Avaliação em dataset anotado de canto (o ambiente atual usa fixtures e fala real).
-- Catálogo de músicas, comparação e pontuação.
+- Comparação, alinhamento e pontuação da execução do usuário.
 - Correção vocal e separação de fontes.
 - Empacotamento desktop.

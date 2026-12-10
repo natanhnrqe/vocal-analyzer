@@ -42,6 +42,16 @@ class AudioDurationError(AudioLoadError):
 
 
 @dataclass(frozen=True, slots=True)
+class AudioInfo:
+    """Metadados técnicos obtidos sem manter o áudio decodificado em memória."""
+
+    format: str
+    sample_rate_hz: int
+    channels: int
+    duration_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class LoadedAudio:
     """Amostras float64, com eixo 0 representando o tempo.
 
@@ -155,6 +165,80 @@ def load_audio(
         original_sample_rate_hz=sample_rate_hz,
         channels=channels,
         format=audio_format,
+    )
+
+
+def probe_audio(data: bytes, *, max_duration_seconds: float | None = None) -> AudioInfo:
+    """Lê os metadados de um áudio validando conteúdo, canais e duração.
+
+    WAV, FLAC, OGG e MP3 usam apenas o cabeçalho do SoundFile mais um bloco
+    curto de amostras para confirmar que o arquivo é decodificável. M4A/AAC
+    passam pelo FFmpeg já empacotado, em taxa reduzida, porque o libsndfile não
+    os lê. O formato é sempre detectado pelo conteúdo.
+    """
+    if not data:
+        raise AudioLoadError("O arquivo de áudio está vazio.")
+
+    audio_format = detect_audio_format(data)
+    if audio_format is None:
+        raise AudioLoadError(_UNSUPPORTED_FORMAT_MESSAGE)
+
+    if audio_format in {"WAV", "FLAC", "OGG", "MP3"}:
+        try:
+            return _probe_with_soundfile(data, audio_format, max_duration_seconds)
+        except AudioDurationError:
+            raise
+        except AudioLoadError:
+            if audio_format not in {"MP3", "OGG"}:
+                raise
+
+    # FFmpeg cobre M4A/AAC e serve de fallback para MP3/OGG exóticos. A taxa
+    # reduzida mantém memória baixa; os metadados originais são preservados.
+    loaded = load_audio(
+        BytesIO(data),
+        MIN_SAMPLE_RATE_HZ,
+        max_duration_seconds=max_duration_seconds,
+    )
+    return AudioInfo(
+        format=loaded.format,
+        sample_rate_hz=loaded.original_sample_rate_hz,
+        channels=loaded.channels,
+        duration_seconds=loaded.duration_seconds,
+    )
+
+
+def _probe_with_soundfile(
+    data: bytes,
+    audio_format: str,
+    max_duration_seconds: float | None,
+) -> AudioInfo:
+    try:
+        with sf.SoundFile(BytesIO(data)) as handle:
+            sample_rate_hz = int(handle.samplerate)
+            channels = int(handle.channels)
+            _validate_sample_rate(sample_rate_hz)
+            if channels not in {MIN_CHANNELS, MAX_CHANNELS}:
+                raise AudioLoadError("O áudio deve ser mono ou estéreo.")
+            if handle.frames == 0:
+                raise AudioLoadError("O áudio não contém amostras.")
+
+            duration_seconds = handle.frames / sample_rate_hz
+            if max_duration_seconds is not None and duration_seconds > max_duration_seconds:
+                raise AudioDurationError(f"O áudio deve ter até {max_duration_seconds:g} segundos.")
+
+            block = handle.read(frames=min(2048, int(handle.frames)), dtype="float64")
+            if block.size == 0 or not np.all(np.isfinite(block)):
+                raise AudioLoadError("O áudio está vazio ou contém amostras inválidas.")
+    except AudioLoadError:
+        raise
+    except (sf.SoundFileError, OSError, ValueError) as error:
+        raise AudioLoadError("Não foi possível decodificar o áudio.") from error
+
+    return AudioInfo(
+        format=audio_format,
+        sample_rate_hz=sample_rate_hz,
+        channels=channels,
+        duration_seconds=duration_seconds,
     )
 
 

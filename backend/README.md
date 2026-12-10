@@ -47,6 +47,10 @@ As variáveis de ambiente usam o prefixo `VA_` e podem ser definidas em
 | `VA_APP_VERSION` | `0.1.0` | Versão informada pelo endpoint de saúde. |
 | `VA_ENVIRONMENT` | `development` | Ambiente de execução. |
 | `VA_CORS_ORIGINS` | `["http://localhost:5173","http://127.0.0.1:5173"]` | Origens permitidas (lista JSON). |
+| `VA_DATABASE_PATH` | `data/vocal_analyzer.sqlite3` | Banco SQLite da biblioteca. |
+| `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` | Diretório gerenciado dos áudios. |
+| `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` | Tamanho máximo do upload (64 MiB). |
+| `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` | Duração máxima do áudio. |
 
 ## Estrutura
 
@@ -55,13 +59,18 @@ backend/
 ├── app/
 │   ├── api/            # Rotas HTTP e agregador de routers
 │   ├── core/           # Configuração, erros e infraestrutura transversal
+│   ├── reference/      # Domínio da biblioteca e armazenamento de áudio
+│   ├── persistence/    # SQLite, migrações e repositório
 │   ├── schemas/        # Contratos Pydantic de entrada/saída
-│   ├── services/       # Preparo dos uploads e execução do estimador
+│   ├── services/       # Análise, biblioteca e preparo de uploads
 │   ├── audio_engine/   # DSP e teoria musical, sem dependência de HTTP
 │   └── main.py         # Fábrica da aplicação FastAPI
 ├── evaluation/         # Avaliação de pitch (CLI, manifesto, fixtures)
 └── tests/              # Testes automatizados com pytest
 ```
+
+O diretório `backend/data/` (banco e áudios da biblioteca) é criado no primeiro uso e não
+entra no controle de versão.
 
 ## Análise de pitch via HTTP
 
@@ -122,6 +131,21 @@ ou tonalidade. O nome do `.mid` deriva de `filename`, é reduzido a ASCII seguro
 `vocal-analyzer.mid` como fallback. Erros de validação usam `validation_error`; falhas do
 exportador usam `invalid_midi_export`. Consulte
 [docs/12-exportacao-midi.md](../docs/12-exportacao-midi.md).
+
+## Biblioteca de referências
+
+`GET /references` lista as músicas; `POST /references` cria uma referência com
+`multipart/form-data` (`title` obrigatório, `artist`, `bpm`, `key_signature`,
+`time_signature` opcionais e `audio`). `GET/PATCH/DELETE /references/{id}` consultam,
+editam metadados e excluem (com o áudio associado). `GET /references/{id}/notes` devolve a
+sequência esperada quando existir; `GET/PUT /references/{id}/status` consultam e alteram
+o estado de processamento.
+
+O formato do áudio é detectado pelo conteúdo (WAV, MP3, FLAC, OGG, M4A/AAC), com limite
+padrão de 64 MiB e 600 s. O binário fica em `data/reference_audio/<id>/audio.<formato>`;
+o SQLite guarda apenas metadados, checksum SHA-256 e a chave interna. Nenhuma nota é
+extraída nesta etapa. Detalhes em
+[docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
 
 ## Avaliação de pitch
 

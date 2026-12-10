@@ -128,6 +128,22 @@ armazenamento temporário e a segmentação.
 - Pontuação e relatório visual.
 - Primeira versão com referências pré-analisadas.
 
+### Marco 2.1 — Biblioteca de referências (concluído)
+
+O primeiro recorte do Marco 2 entrega a base de dados e a interface da biblioteca, sem
+extração de melodia, reprodução sincronizada ou comparação.
+
+| Entregue | Verificação |
+| --- | --- |
+| Domínio puro de `ReferenceTrack`, `ReferenceAudio`, `ReferenceNote` e `ReferenceNoteSequence` | Testes de invariantes, notas repetidas e polifonia. |
+| SQLite local com migrações versionadas e repositório | Testes de CRUD, cascata e reabertura do banco. |
+| Áudio em diretório gerenciado, fora do banco | Testes de chave segura, gravação atômica e remoção. |
+| API de criar, listar, consultar, editar, excluir, notas e estado | Testes HTTP de fluxo completo, limites e erros. |
+| Tela `#library` com importação, edição e exclusão | `pnpm typecheck`, `lint`, `build` e testes de helpers/serviço. |
+
+Detalhes em [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md). As notas
+esperadas ficam `null` até a importação de MIDI (2.2) ou a extração automática (2.3).
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -153,6 +169,7 @@ armazenamento temporário e a segmentação.
 
 ### Critérios de conclusão
 
+- [x] Biblioteca local permite importar, editar e excluir referências com áudio.
 - [ ] Catálogo lista músicas e permite escolher tonalidade.
 - [ ] Referência toca sincronizada com a captura.
 - [ ] Comparação identifica acertos, desafinações e erros de oitava.

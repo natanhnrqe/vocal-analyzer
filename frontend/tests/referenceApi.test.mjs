@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  createReference,
+  deleteReference,
+  getReference,
+  listReferences,
+  updateReference,
+} from '../src/services/api/references.ts'
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+test('cria referência com multipart e campos opcionais vazios omitidos', async () => {
+  const original = globalThis.fetch
+  let captured = null
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init }
+    return jsonResponse({ id: 'track-1' }, 201)
+  }
+
+  try {
+    const file = new File([new Uint8Array([1, 2, 3])], 'voz.wav', { type: 'audio/wav' })
+    const result = await createReference({
+      audio: file,
+      title: 'Minha música',
+      artist: '  ',
+      bpm: 120,
+      keySignature: 'C',
+    })
+
+    assert.equal(result.id, 'track-1')
+    assert.match(String(captured.url), /\/references$/)
+    assert.equal(captured.init.method, 'POST')
+    assert.ok(captured.init.body instanceof FormData)
+    assert.equal(captured.init.body.get('title'), 'Minha música')
+    assert.equal(captured.init.body.get('bpm'), '120')
+    assert.equal(captured.init.body.get('key_signature'), 'C')
+    assert.equal(captured.init.body.get('artist'), null)
+    assert.equal(captured.init.body.get('time_signature'), null)
+    assert.equal(captured.init.body.get('audio').name, 'voz.wav')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('atualiza metadados com JSON e codifica o id', async () => {
+  const original = globalThis.fetch
+  let captured = null
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init }
+    return jsonResponse({ id: 'a/b' })
+  }
+
+  try {
+    await updateReference('a/b', { title: 'Novo', artist: null, bpm: null })
+
+    assert.match(String(captured.url), /\/references\/a%2Fb$/)
+    assert.equal(captured.init.method, 'PATCH')
+    assert.deepEqual(JSON.parse(captured.init.body), {
+      title: 'Novo',
+      artist: null,
+      bpm: null,
+    })
+    assert.equal(captured.init.headers.get('Content-Type'), 'application/json')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('lista, consulta e exclui referências', async () => {
+  const original = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET' })
+    if ((init.method ?? 'GET') === 'DELETE') {
+      return new Response(null, { status: 204 })
+    }
+    if (String(url).endsWith('/track-1')) {
+      return jsonResponse({ id: 'track-1' })
+    }
+    return jsonResponse({ items: [{ id: 'track-1' }], total: 1 })
+  }
+
+  try {
+    const listing = await listReferences()
+    const detail = await getReference('track-1')
+    await deleteReference('track-1')
+
+    assert.equal(listing.total, 1)
+    assert.equal(detail.id, 'track-1')
+    assert.deepEqual(
+      calls.map((call) => call.method),
+      ['GET', 'GET', 'DELETE'],
+    )
+    assert.match(calls[1].url, /\/references\/track-1$/)
+  } finally {
+    globalThis.fetch = original
+  }
+})

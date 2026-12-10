@@ -77,6 +77,19 @@ O modo ao vivo é experimental e funciona localmente, inclusive com o backend
 desligado. O navegador precisa ter AudioWorklet e Web Worker. A escolha da faixa
 vale para a próxima sessão de captura.
 
+## Biblioteca de referências
+
+Abra [Biblioteca](http://localhost:5173/#library) para importar músicas de referência.
+O formulário aceita WAV, MP3, FLAC, OGG e M4A/AAC, pré-preenche o título a partir do nome
+do arquivo e permite informar artista, BPM, tonalidade e compasso. A lista mostra estado,
+duração, origem e arquivo; o detalhe permite editar metadados e excluir com confirmação,
+avisando que o áudio também será removido.
+
+A sequência de notas esperadas ainda aparece vazia: a importação de MIDI e a extração
+automática pertencem às próximas etapas. A biblioteca depende do backend e usa o mesmo
+cliente HTTP tipado do laboratório. Detalhes em
+[../docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
+
 ## Scripts
 
 | Script              | Função                                     |
@@ -84,7 +97,7 @@ vale para a próxima sessão de captura.
 | `pnpm dev`          | Dev server com HMR.                        |
 | `pnpm build`        | Typecheck + build de produção em `dist/`.  |
 | `pnpm preview`      | Servir o build em <http://localhost:4173>. |
-| `pnpm test`         | Testar áudio, download, MIDI e ao vivo.    |
+| `pnpm test`         | Testar áudio, download, MIDI, ao vivo e biblioteca. |
 | `pnpm lint`         | Lint com oxlint.                           |
 | `pnpm lint:fix`     | Lint com correções automáticas.            |
 | `pnpm typecheck`    | Verificação de tipos com TypeScript.       |
@@ -104,12 +117,12 @@ Copie `.env.example` para `.env.local` se precisar alterar a URL.
 ```
 src/
 ├── components/   # StatusBadge, FeatureCard e futuros componentes visuais
-├── features/     # Página do laboratório, gráfico e resumo
+├── features/     # Laboratório, ao vivo e biblioteca de referências
 ├── audio/        # Captura por AudioWorklet e leitura/escrita de WAV
-├── services/     # Cliente HTTP, configurações e análise de pitch
+├── services/     # Cliente HTTP, configurações, análise de pitch e referências
 ├── hooks/        # Ciclo de vida da gravação e verificação da API
-├── types/        # Contratos da API e ambiente
-└── utils/        # getApiBaseUrl e funções puras
+├── types/        # Contratos da API, ambiente e biblioteca
+└── utils/        # getApiBaseUrl, erros e funções puras
 ```
 
 Regras:

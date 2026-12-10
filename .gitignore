@@ -47,3 +47,7 @@ Thumbs.db
 # Build do desktop (futuro)
 
 desktop/src-tauri/target/
+
+# Dados locais da biblioteca de referências
+
+backend/data/

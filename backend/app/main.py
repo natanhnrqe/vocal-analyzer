@@ -11,6 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import router as api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
+from app.persistence.reference_repository import SqliteReferenceRepository
+from app.reference.storage import LocalReferenceAudioStorage
+from app.services.reference_library import ReferenceLibraryService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,6 +34,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     application.state.settings = settings
+    application.state.reference_service = ReferenceLibraryService(
+        repository=SqliteReferenceRepository(settings.database_path),
+        storage=LocalReferenceAudioStorage(settings.reference_audio_dir),
+        max_audio_bytes=settings.reference_max_audio_bytes,
+        max_duration_seconds=settings.reference_max_duration_seconds,
+    )
 
     application.add_middleware(
         CORSMiddleware,

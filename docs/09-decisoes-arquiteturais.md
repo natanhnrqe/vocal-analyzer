@@ -198,7 +198,7 @@ quando uma análise mais pesada for solicitada, preferencialmente como arquivo f
 
 ## ADR-006 — PostgreSQL somente quando a persistência for necessária
 
-**Status:** Aceita
+**Status:** Substituída por [ADR-012](#adr-012--sqlite-local-para-a-biblioteca-de-referências)
 **Data:** 2026-11-28
 
 ### Contexto
@@ -463,3 +463,62 @@ Safari e um telefone físico antes de promover o monitor.
 Reavaliar pYIN incremental no Worker se os testes em canto mostrarem que o
 YIN perde cobertura ou estabilidade. Uma API WebSocket com pYIN seria uma
 alternativa para diagnóstico local com atualização mais lenta.
+
+---
+
+## ADR-012 — SQLite local para a biblioteca de referências
+
+**Status:** Aceita (substitui a ADR-006)
+**Data:** 2026-12-09
+
+### Contexto
+
+O Marco 2.1 precisa persistir músicas de referência, áudio e notas esperadas. A ADR-006
+adiava qualquer banco e previa PostgreSQL com SQLAlchemy/Alembic quando a persistência
+fosse necessária. Porém o produto continua **local-first**, para um único usuário, sem
+autenticação e sem servidor remoto; não há requisito de concorrência multiusuário.
+
+### Decisão
+
+Usar **SQLite** local, por meio do módulo `sqlite3` da biblioteca padrão, sem ORM:
+
+1. Banco em `backend/data/vocal_analyzer.sqlite3` (configurável). Dados locais ficam
+   fora do controle de versão.
+2. Migrações próprias e versionadas na tabela `schema_migrations`, aplicadas em
+   transação no primeiro uso.
+3. Separação entre domínio puro (`app/reference`), persistência
+   (`app/persistence`) e casos de uso (`app/services`).
+4. Áudio fora do banco, em diretório gerenciado com chave gerada pela aplicação.
+5. Chaves estrangeiras ativas (`PRAGMA foreign_keys = ON`) e cascata na exclusão.
+6. PostgreSQL/SQLAlchemy/Alembic continuam possíveis se surgir multiusuário ou
+   processamento remoto, mas não são dependências desta fase.
+
+### Consequências
+
+**Positivas**
+
+- Zero infraestrutura: o app funciona sem servidor de banco, coerente com Web First.
+- Transações ACID, integridade referencial e consultas SQL suficientes para o catálogo.
+- Testes isolados com `tmp_path`, sem efeitos colaterais no repositório.
+- Migrações pequenas e explícitas, sem dependência nova.
+- O domínio permanece independente da tecnologia de persistência.
+
+**Negativas / riscos**
+
+- SQLite não é adequado a múltiplos escritores concorrentes ou acesso remoto.
+- SQL manual exige disciplina e testes de migração.
+- Se houver migração para PostgreSQL, o repositório e as migrações precisarão de
+  adaptação; o domínio e a API não devem mudar.
+- Arquivos de áudio e banco podem divergir em falhas (órfãos são logados, não
+  reconciliados automaticamente).
+
+### Alternativas consideradas
+
+- **Continuar sem persistência:** impediria o treinador e perderia a biblioteca ao
+  reiniciar.
+- **PostgreSQL + SQLAlchemy + Alembic agora:** infraestrutura e dependências
+  desnecessárias para um app local de usuário único.
+- **Arquivos JSON/JSONL:** simples, mas sem integridade referencial, transações ou
+  consultas por metadados.
+- **Banco embutido com ORM (ex.: SQLModel):** adicionaria dependência e acoplamento sem
+  ganho proporcional nesta escala.

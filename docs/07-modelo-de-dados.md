@@ -1,7 +1,10 @@
 # 07 — Modelo de dados
 
-> **Não implementado.** Este documento é uma proposta para os próximos marcos. Não há
-> banco de dados, ORM ou migrações no projeto nesta fase.
+> **Parcialmente implementado.** O Marco 2.1 implementou o modelo e o SQLite da
+> **biblioteca de músicas de referência** (ver
+> [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md)). As demais
+> entidades deste documento (usuários, projetos, análises e edições) continuam como
+> proposta para os próximos marcos.
 
 ## 1. Princípios
 
@@ -15,7 +18,28 @@
   reproduzível.
 - **Exclusão explícita:** áudio pode ter retenção e remoção definidas (privacidade).
 
-## 2. Diagrama de entidades
+### 1.1 Modelo implementado no Marco 2.1
+
+A biblioteca usa SQLite local (ADR-012), com quatro tabelas e domínio puro:
+
+| Tabela | Papel |
+| --- | --- |
+| `reference_tracks` | Metadados da música, estado de processamento e versão de schema. |
+| `reference_audio` | Metadados do arquivo; o binário fica no filesystem. |
+| `reference_note_sequences` | Cabeçalho da sequência esperada (origem, método, validação). |
+| `reference_notes` | Eventos de nota, preservando repetições e vozes. |
+
+O binário é gravado em `data/reference_audio/<id>/audio.<formato>` e referenciado por
+`storage_key`; nunca é armazenado no SQLite. As notas usam intervalo
+`[start_seconds, end_seconds)`, confiança 0–1 e origem por evento. A ordem é preservada
+por uma coluna `position` e por ordenação estável no domínio. Nesta etapa não há
+usuários, projetos, análises de execução nem edições.
+
+A evolução do schema é controlada por `schema_migrations`; cada referência também grava
+`schema_version` para permitir conversões futuras. Detalhes completos, endpoints e
+limitações estão no documento 16.
+
+## 2. Diagrama de entidades propostas
 
 ```mermaid
 erDiagram
@@ -238,10 +262,15 @@ Restrições previstas:
 | Song | — | — | Implementar | Reutilizar |
 | VocalTrack | — | — | Implementar | Reutilizar |
 
+No Marco 2.1, `Song`/`VocalTrack` foram materializados como `ReferenceTrack` +
+`ReferenceAudio` + sequência de notas, sem separar a faixa vocal nem exigir curadoria de
+licença. A separação em `VocalTrack` (Demucs/faixa isolada) continua futura.
+
 ## 6. Decisões pendentes
 
-1. **Banco:** PostgreSQL (ADR-006). Em desenvolvimento, avaliar SQLite apenas para
-   testes rápidos, sem divergir do schema de produção.
+1. **Banco:** SQLite local para a biblioteca (ADR-012), com SQL puro e migrações próprias.
+   PostgreSQL continua como opção se houver multiusuário/servidor remoto; não há ORM nem
+   Alembic nesta fase.
 2. **Armazenamento de áudio:** filesystem local no protótipo; object storage (S3
    compatível) em produção.
 3. **Versionamento de análise:** guardar parâmetros completos em JSON para reprocessar.
@@ -261,4 +290,6 @@ Restrições previstas:
 - `song(title)`.
 - `user(email)` único.
 
-Nenhum desses índices foi criado: não há banco nesta fase.
+Os índices da biblioteca (`reference_tracks`, `reference_audio`, sequência e
+`reference_notes(track_id, start_seconds)`) já existem na migração 1. Os demais continuam
+previstos; usuários, projetos e análises ainda não foram implementados.

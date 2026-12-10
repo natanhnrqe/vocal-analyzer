@@ -5,6 +5,7 @@ podem ser definidas em um arquivo ``.env`` na raiz de ``backend/``.
 """
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,6 +33,13 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    # Biblioteca local de referências. O banco guarda metadados e os áudios
+    # ficam em um diretório gerenciado, nunca dentro do SQLite.
+    database_path: Path = Path("data/vocal_analyzer.sqlite3")
+    reference_audio_dir: Path = Path("data/reference_audio")
+    reference_max_audio_bytes: int = 64 * 1024 * 1024
+    reference_max_duration_seconds: float = 600.0
 
 
 @lru_cache
