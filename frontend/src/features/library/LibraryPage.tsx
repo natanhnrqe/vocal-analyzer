@@ -130,8 +130,9 @@ export function LibraryPage() {
           <p className="library-eyebrow">Marco 2 · Biblioteca</p>
           <h1>Músicas de referência</h1>
           <p className="library-lead">
-            Organize os áudios que servirão de referência para a prática. As notas esperadas,
-            a reprodução sincronizada e a comparação com a sua voz entram nas próximas etapas.
+            Organize os áudios de referência, importe MIDI ou extraia a melodia e revise as notas
+            esperadas. A reprodução sincronizada e a comparação com a sua voz entram nas próximas
+            etapas.
           </p>
         </div>
         <button
@@ -173,11 +174,7 @@ export function LibraryPage() {
           )}
 
           {!listLoading && !listError && (
-            <ReferenceList
-              tracks={tracks}
-              selectedId={selectedId}
-              onSelect={selectTrack}
-            />
+            <ReferenceList tracks={tracks} selectedId={selectedId} onSelect={selectTrack} />
           )}
 
           {!listLoading && !listError && tracks.length === 0 && (
@@ -197,8 +194,8 @@ export function LibraryPage() {
         >
           {!selectedId && !detailLoading && (
             <p className="library-empty">
-              Selecione uma música da biblioteca para ver detalhes, editar metadados ou
-              excluir a referência.
+              Selecione uma música da biblioteca para ver detalhes, editar metadados ou excluir a
+              referência.
             </p>
           )}
 

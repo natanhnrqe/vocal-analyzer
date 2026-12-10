@@ -131,8 +131,9 @@ cents. A confiança média descreve a probabilidade de vozeamento. O gráfico pr
 as pausas e indica os frames sem vozeamento.
 
 Abra **Biblioteca** no topo da página (ou `http://localhost:5173/#library`) para importar
-uma música de referência, editar título/artista e excluir com confirmação. O áudio fica
-em `backend/data/reference_audio/` e os metadados em `backend/data/vocal_analyzer.sqlite3`.
+uma música de referência, reproduzir o áudio, importar notas por MIDI, extrair a melodia,
+revisar/editar as notas e excluir com confirmação. O áudio fica em
+`backend/data/reference_audio/` e os metadados em `backend/data/vocal_analyzer.sqlite3`.
 
 ## Testes e qualidade
 
@@ -188,7 +189,7 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 | [12 — Exportação MIDI](docs/12-exportacao-midi.md) | Conversão de notas, API, ticks e limitações. |
 | [13 — Exportação do áudio original](docs/13-exportacao-de-audio.md) | Download sem conversão, formato e garantias. |
 | [14 — Benchmark Python de F0](docs/14-benchmark-python-pitch.md) | aubio, Praat, pYIN e YIN do frontend na mesma suite e numa gravação real de canto; licenças e arquitetura. |
-| [16 — Biblioteca de referências](docs/16-biblioteca-de-referencias.md) | Modelo, SQLite, áudio, API e interface do Marco 2.1. |
+| [16 — Biblioteca de referências](docs/16-biblioteca-de-referencias.md) | Modelo, SQLite, áudio, API, MIDI, extração e interface dos Marcos 2.1–2.3. |
 
 ## O que já existe
 
@@ -215,8 +216,10 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - Biblioteca local de músicas de referência com SQLite, migrações e áudio em diretório
   gerenciado.
 - API de referências (`/references`): criar, listar, consultar, editar metadados,
-  consultar estado/notas e excluir.
-- Tela **Biblioteca** (`#library`) para importar, editar e excluir referências.
+  consultar estado/notas, excluir, reproduzir o áudio, importar MIDI e extrair melodia.
+- Edição, remoção e revisão de notas esperadas antes do treino.
+- Tela **Biblioteca** (`#library`) para importar, reproduzir, extrair, revisar e excluir
+  referências.
 - Testes automatizados do backend e validações do frontend.
 - Documentação técnica completa.
 
@@ -224,7 +227,6 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 
 - Mitigação de erro de oitava e correção de pitch.
 - Usuários, autenticação e sincronização entre dispositivos.
-- Extração de melodia, importação de MIDI e reprodução do áudio da referência.
 - Comparação, alinhamento, pontuação e treinamento completo.
 - Correção vocal e separação de fontes.
 - Aplicativo desktop.

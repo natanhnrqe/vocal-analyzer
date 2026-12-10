@@ -3,9 +3,15 @@ import { test } from 'node:test'
 import {
   createReference,
   deleteReference,
+  deleteReferenceNote,
+  extractReferenceNotes,
   getReference,
+  importReferenceMidi,
   listReferences,
+  referenceAudioUrl,
+  reviewReferenceNotes,
   updateReference,
+  updateReferenceNote,
 } from '../src/services/api/references.ts'
 
 function jsonResponse(body, status = 200) {
@@ -101,4 +107,68 @@ test('lista, consulta e exclui referências', async () => {
   } finally {
     globalThis.fetch = original
   }
+})
+
+test('importa MIDI como multipart no endpoint de notas', async () => {
+  const original = globalThis.fetch
+  let captured = null
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init }
+    return jsonResponse({ id: 'track-1' }, 200)
+  }
+
+  try {
+    const file = new File([new Uint8Array([77, 84, 104, 100])], 'notas.mid', {
+      type: 'audio/midi',
+    })
+    await importReferenceMidi('track-1', file)
+
+    assert.match(String(captured.url), /\/references\/track-1\/notes\/midi$/)
+    assert.equal(captured.init.method, 'POST')
+    assert.ok(captured.init.body instanceof FormData)
+    assert.equal(captured.init.body.get('midi').name, 'notas.mid')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('extrai, atualiza, remove e revisa notas', async () => {
+  const original = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET', body: init.body })
+    return jsonResponse({ id: 'track-1' })
+  }
+
+  try {
+    await extractReferenceNotes('track-1')
+    await updateReferenceNote('track-1', 'note-1', {
+      midi: 62,
+      start_seconds: 0.1,
+      end_seconds: 0.4,
+    })
+    await deleteReferenceNote('track-1', 'note-1')
+    await reviewReferenceNotes('track-1')
+
+    assert.deepEqual(
+      calls.map((call) => `${call.method} ${call.url}`),
+      [
+        'POST http://localhost:8000/references/track-1/notes/extract',
+        'PATCH http://localhost:8000/references/track-1/notes/note-1',
+        'DELETE http://localhost:8000/references/track-1/notes/note-1',
+        'POST http://localhost:8000/references/track-1/notes/review',
+      ],
+    )
+    assert.deepEqual(JSON.parse(calls[1].body), {
+      midi: 62,
+      start_seconds: 0.1,
+      end_seconds: 0.4,
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('monta a URL do áudio da referência com o id codificado', () => {
+  assert.equal(referenceAudioUrl('a/b'), 'http://localhost:8000/references/a%2Fb/audio')
 })

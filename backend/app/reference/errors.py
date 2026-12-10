@@ -30,3 +30,29 @@ class ReferenceAudioError(ReferenceError):
 
 class ReferenceStorageError(ReferenceError):
     """Falha ao gravar ou remover o arquivo de áudio gerenciado."""
+
+
+class ReferenceNotesNotFound(ReferenceError):
+    """A referência existe, mas ainda não tem sequência de notas."""
+
+
+class ReferenceNoteNotFound(ReferenceError):
+    """A nota solicitada não existe na sequência da referência."""
+
+
+class ReferenceMidiError(ReferenceError):
+    """Arquivo MIDI vazio, inválido ou acima do limite."""
+
+    def __init__(self, message: str, *, code: str = "invalid_midi") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+class ReferenceExtractionError(ReferenceError):
+    """Falha ao extrair melodia do áudio da referência."""
+
+    def __init__(self, message: str, *, code: str = "reference_extraction_failed") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code

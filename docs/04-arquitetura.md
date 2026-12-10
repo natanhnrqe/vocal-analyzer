@@ -194,6 +194,12 @@ Códigos atuais: `http_error`, `validation_error`, `internal_error`,
 | GET | `/references/{id}/status` | Consulta o estado de processamento. |
 | PUT | `/references/{id}/status` | Atualiza o estado de processamento. |
 | GET | `/references/{id}/notes` | Consulta a sequência de notas esperadas. |
+| POST | `/references/{id}/notes/midi` | Importa um MIDI e substitui as notas (multipart). |
+| POST | `/references/{id}/notes/extract` | Extrai a melodia do áudio armazenado. |
+| PATCH | `/references/{id}/notes/{note_id}` | Atualiza uma nota esperada. |
+| DELETE | `/references/{id}/notes/{note_id}` | Remove uma nota esperada. |
+| POST | `/references/{id}/notes/review` | Marca a sequência como revisada. |
+| GET | `/references/{id}/audio` | Reproduz o áudio armazenado (com suporte a range). |
 | DELETE | `/references/{id}` | Exclui a referência e o áudio associado. |
 
 ### 5.5 Endpoints futuros (não implementados)
@@ -204,11 +210,10 @@ Planejados, **ainda inexistentes**:
 | --- | --- | --- |
 | POST | `/api/analyses` | Enviar áudio e iniciar uma análise persistida. |
 | GET | `/api/analyses/{id}` | Consultar status e resultado. |
-| GET | `/references/{id}/audio` | Reproduzir o áudio armazenado (Marco 2.2). |
 
-Esses contratos só devem ser implementados junto com o fluxo assíncrono e a reprodução.
-A exportação MIDI atual é síncrona e parte das notas já presentes no frontend; a
-biblioteca de referências já persiste metadados e notas, mas ainda não as extrai.
+Esses contratos só devem ser implementados junto com o fluxo assíncrono. A exportação MIDI
+atual é síncrona e parte das notas já presentes no frontend; a biblioteca já importa MIDI,
+extrai melodia do áudio armazenado e permite revisar as notas.
 
 ## 6. Fluxo de gravação ao vivo
 
@@ -361,7 +366,6 @@ entra na API e os áudios que avalia ficam fora do controle de versão.
 
 - Usuários e autenticação (a biblioteca é local e sem contas).
 - Fluxo assíncrono de análise e armazenamento temporário de uploads de análise.
-- Extração de melodia, importação de MIDI e reprodução do áudio da referência.
 - Avaliação em dataset anotado de canto (o ambiente atual usa fixtures e fala real).
 - Comparação, alinhamento e pontuação da execução do usuário.
 - Correção vocal e separação de fontes.

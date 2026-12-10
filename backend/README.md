@@ -141,10 +141,16 @@ editam metadados e excluem (com o áudio associado). `GET /references/{id}/notes
 sequência esperada quando existir; `GET/PUT /references/{id}/status` consultam e alteram
 o estado de processamento.
 
+As notas podem ser definidas por `POST /references/{id}/notes/midi` (multipart `midi`,
+limite de 2 MiB) ou extraídas do áudio com `POST /references/{id}/notes/extract`, que usa
+o mesmo pYIN/segmentação do laboratório. `PATCH/DELETE /references/{id}/notes/{note_id}`
+editam ou removem uma nota e `POST /references/{id}/notes/review` marca a sequência como
+revisada. `GET /references/{id}/audio` serve o arquivo original com suporte a `Range`.
+
 O formato do áudio é detectado pelo conteúdo (WAV, MP3, FLAC, OGG, M4A/AAC), com limite
 padrão de 64 MiB e 600 s. O binário fica em `data/reference_audio/<id>/audio.<formato>`;
-o SQLite guarda apenas metadados, checksum SHA-256 e a chave interna. Nenhuma nota é
-extraída nesta etapa. Detalhes em
+o SQLite guarda apenas metadados, checksum SHA-256 e a chave interna. A extração de
+melodia é síncrona e pode demorar em músicas longas. Detalhes em
 [docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
 
 ## Avaliação de pitch

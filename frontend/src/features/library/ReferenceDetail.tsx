@@ -1,21 +1,20 @@
 import { useState, type FormEvent } from 'react'
 import { StatusBadge } from '../../components/StatusBadge'
-import { deleteReference, updateReference } from '../../services/api/references'
+import { deleteReference, referenceAudioUrl, updateReference } from '../../services/api/references'
 import type { ReferenceMetadataPatch, ReferenceTrackDetail } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
+import { ReferenceNotesEditor } from './ReferenceNotesEditor'
 import {
   formatBpm,
   formatChannels,
   formatDateTime,
   formatDuration,
   formatFileSize,
-  noteSequenceSummary,
   parseBpmInput,
   sourceLabel,
   statusLabel,
   statusTone,
   validateTitle,
-  validationLabel,
 } from './referenceFormat'
 
 interface ReferenceDetailProps {
@@ -90,9 +89,7 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
         <div>
           <p className="reference-detail__eyebrow">Música de referência</p>
           <h2>{detail.title}</h2>
-          <p className="reference-detail__artist">
-            {detail.artist || 'Artista não informado'}
-          </p>
+          <p className="reference-detail__artist">{detail.artist || 'Artista não informado'}</p>
         </div>
         <StatusBadge
           tone={statusTone(detail.processing_status)}
@@ -193,8 +190,8 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
       {confirmingDelete && (
         <div className="danger-confirm" role="alertdialog" aria-labelledby="delete-title">
           <p id="delete-title">
-            Excluir <strong>{detail.title}</strong> e o áudio armazenado? Esta ação não pode
-            ser desfeita.
+            Excluir <strong>{detail.title}</strong> e o áudio armazenado? Esta ação não pode ser
+            desfeita.
           </p>
           <div className="danger-confirm__actions">
             <button
@@ -285,73 +282,12 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
             <dd>{formatFileSize(detail.audio.size_bytes)}</dd>
           </div>
         </dl>
+        <audio className="audio-player" controls preload="none" src={referenceAudioUrl(detail.id)}>
+          Seu navegador não oferece reprodução de áudio.
+        </audio>
       </section>
 
-      <section className="detail-section" aria-labelledby="notes-title">
-        <div className="detail-section__header">
-          <h3 id="notes-title">Sequência de notas esperadas</h3>
-          <span className="detail-section__tag">
-            {noteSequenceSummary(detail.note_sequence)}
-          </span>
-        </div>
-
-        {detail.note_sequence ? (
-          <>
-            <dl className="metadata-grid">
-              <div>
-                <dt>Origem</dt>
-                <dd>{sourceLabel(detail.note_sequence.source)}</dd>
-              </div>
-              <div>
-                <dt>Método</dt>
-                <dd>{detail.note_sequence.extraction_method || '—'}</dd>
-              </div>
-              <div>
-                <dt>Validação</dt>
-                <dd>{validationLabel(detail.note_sequence.validation_state)}</dd>
-              </div>
-              <div>
-                <dt>Duração</dt>
-                <dd>{formatDuration(detail.note_sequence.duration_seconds)}</dd>
-              </div>
-            </dl>
-            {detail.note_sequence.notes.length > 0 && (
-              <div className="note-table__scroll">
-                <table className="note-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Nota</th>
-                      <th scope="col">Início</th>
-                      <th scope="col">Fim</th>
-                      <th scope="col">Voz</th>
-                      <th scope="col">Origem</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.note_sequence.notes.map((note) => (
-                      <tr key={note.id}>
-                        <td>
-                          {note.name}
-                          {note.octave}
-                        </td>
-                        <td>{note.start_seconds.toFixed(3)} s</td>
-                        <td>{note.end_seconds.toFixed(3)} s</td>
-                        <td>{note.voice}</td>
-                        <td>{sourceLabel(note.source)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        ) : (
-          <p className="detail-section__empty">
-            As notas esperadas ainda não foram definidas. A importação de MIDI e a extração
-            automática chegam nas próximas etapas do Marco 2.
-          </p>
-        )}
-      </section>
+      <ReferenceNotesEditor detail={detail} onUpdated={onUpdated} />
     </article>
   )
 }

@@ -77,6 +77,18 @@ class ReferenceNoteModel(BaseModel):
         )
 
 
+class ReferenceNoteUpdate(BaseModel):
+    """Atualização parcial de uma nota esperada."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    midi: int | None = Field(default=None, ge=0, le=127)
+    start_seconds: float | None = Field(default=None, ge=0)
+    end_seconds: float | None = Field(default=None, gt=0)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    voice: int | None = Field(default=None, ge=0)
+
+
 class ReferenceNoteSequenceModel(BaseModel):
     """Sequência ordenada de notas e sua rastreabilidade."""
 

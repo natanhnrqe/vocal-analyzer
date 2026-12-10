@@ -19,11 +19,28 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
-from app.audio_engine.audio import AudioDurationError, AudioLoadError, probe_audio
+from app.audio_engine.audio import (
+    DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
+    AudioDurationError,
+    AudioLoadError,
+    load_audio,
+    probe_audio,
+)
+from app.audio_engine.midi_import import (
+    MAX_MIDI_BYTES,
+    MidiImportError,
+    import_midi,
+)
+from app.audio_engine.pitch import analyze_pitch
 from app.persistence.reference_repository import SqliteReferenceRepository
 from app.reference.errors import (
     ReferenceAudioError,
+    ReferenceExtractionError,
+    ReferenceMidiError,
+    ReferenceNoteNotFound,
+    ReferenceNotesNotFound,
     ReferenceNotFound,
     ReferenceStorageError,
     ReferenceValidationError,
@@ -32,14 +49,19 @@ from app.reference.models import (
     DataSource,
     ProcessingStatus,
     ReferenceAudio,
+    ReferenceNote,
     ReferenceNoteSequence,
     ReferenceTrack,
+    ValidationState,
 )
 from app.reference.storage import LocalReferenceAudioStorage
 
 logger = logging.getLogger(__name__)
 
 _EDITABLE_FIELDS = frozenset({"title", "artist", "bpm", "key_signature", "time_signature"})
+_NOTE_EDITABLE_FIELDS = frozenset(
+    {"midi_note", "start_seconds", "end_seconds", "confidence", "voice"}
+)
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -76,6 +98,259 @@ class ReferenceLibraryService:
         if not self._repository.exists(track_id):
             raise ReferenceNotFound("Referência não encontrada.")
         return self._repository.get_note_sequence(track_id)
+
+    def get_audio_path(self, track_id: str) -> tuple[Path, ReferenceTrack]:
+        """Resolve o arquivo de áudio gerenciado para reprodução ou análise."""
+        track = self.get_track(track_id)
+        try:
+            path = self._storage.path_for(track.audio.storage_key)
+        except ReferenceStorageError as error:
+            raise ReferenceExtractionError(
+                "O caminho do áudio da referência é inválido.",
+                code="reference_audio_not_found",
+            ) from error
+        if not path.is_file():
+            raise ReferenceExtractionError(
+                "O arquivo de áudio da referência não foi encontrado.",
+                code="reference_audio_not_found",
+            )
+        return path, track
+
+    def import_midi_notes(self, track_id: str, data: bytes) -> ReferenceTrack:
+        """Substitui as notas esperadas pelo conteúdo de um arquivo MIDI."""
+        track = self.get_track(track_id)
+        if not data:
+            raise ReferenceMidiError("O arquivo MIDI está vazio.", code="empty_midi")
+        if len(data) > MAX_MIDI_BYTES:
+            raise ReferenceMidiError(
+                "O arquivo MIDI excede o limite permitido.",
+                code="midi_too_large",
+            )
+
+        try:
+            imported = import_midi(data)
+        except MidiImportError as error:
+            raise ReferenceMidiError(str(error)) from error
+
+        sequence = ReferenceNoteSequence(
+            notes=tuple(
+                ReferenceNote(
+                    midi_note=note.midi,
+                    start_seconds=note.start_seconds,
+                    end_seconds=note.end_seconds,
+                    confidence=note.confidence,
+                    source=DataSource.MIDI_IMPORT,
+                    voice=note.voice,
+                )
+                for note in imported.notes
+            ),
+            source=DataSource.MIDI_IMPORT,
+            extraction_method="midi",
+            validation_state=ValidationState.UNVALIDATED,
+        )
+
+        metadata: dict[str, object] = {}
+        if track.bpm is None and imported.bpm is not None and 0 < imported.bpm <= 400:
+            metadata["bpm"] = imported.bpm
+        if track.key_signature is None and imported.key_signature:
+            metadata["key_signature"] = imported.key_signature[:32]
+        if track.time_signature is None and imported.time_signature:
+            metadata["time_signature"] = imported.time_signature[:16]
+
+        return self._persist_sequence(
+            track,
+            sequence,
+            processing_status=ProcessingStatus.NEEDS_REVIEW,
+            data_source=DataSource.MIDI_IMPORT,
+            metadata=metadata,
+        )
+
+    def extract_notes(self, track_id: str) -> ReferenceTrack:
+        """Detecta a melodia do áudio armazenado e substitui as notas esperadas.
+
+        A extração é síncrona e usa o mesmo pYIN do laboratório. O estado passa
+        por ``processing`` enquanto o áudio é analisado e termina em
+        ``needs_review`` (ou ``failed`` em caso de erro).
+        """
+        track = self.get_track(track_id)
+        path, _ = self.get_audio_path(track_id)
+        self.update_processing_status(track_id, ProcessingStatus.PROCESSING)
+
+        try:
+            loaded = load_audio(
+                path,
+                DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
+                max_duration_seconds=self.max_duration_seconds,
+            )
+            result = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
+            if not result.notes:
+                raise ReferenceExtractionError(
+                    "Nenhuma nota estável foi detectada no áudio.",
+                    code="reference_extraction_empty",
+                )
+
+            sequence = ReferenceNoteSequence(
+                notes=tuple(
+                    ReferenceNote(
+                        midi_note=note.midi,
+                        start_seconds=note.start_seconds,
+                        end_seconds=note.end_seconds,
+                        confidence=note.confidence,
+                        source=DataSource.AUDIO_EXTRACTION,
+                    )
+                    for note in result.notes
+                ),
+                source=DataSource.AUDIO_EXTRACTION,
+                extraction_method=f"{result.algorithm.name} {result.algorithm.version}",
+                validation_state=ValidationState.NEEDS_REVIEW,
+            )
+            return self._persist_sequence(
+                track,
+                sequence,
+                processing_status=ProcessingStatus.NEEDS_REVIEW,
+                data_source=DataSource.AUDIO_EXTRACTION,
+            )
+        except ReferenceError:
+            self._mark_failed_quietly(track_id)
+            raise
+        except (AudioLoadError, ValueError) as error:
+            self._mark_failed_quietly(track_id)
+            raise ReferenceExtractionError(
+                f"Não foi possível extrair a melodia: {error}"
+            ) from error
+        except Exception as error:
+            self._mark_failed_quietly(track_id)
+            logger.exception(
+                "Falha inesperada na extração de melodia da referência %s",
+                track_id,
+            )
+            raise ReferenceExtractionError(
+                "Não foi possível extrair a melodia do áudio."
+            ) from error
+
+    def update_note(
+        self, track_id: str, note_id: str, changes: Mapping[str, object]
+    ) -> ReferenceTrack:
+        """Atualiza uma nota existente e devolve a referência completa."""
+        unknown = set(changes) - _NOTE_EDITABLE_FIELDS
+        if unknown:
+            raise ReferenceValidationError(f"Campos não editáveis: {', '.join(sorted(unknown))}.")
+
+        track = self.get_track(track_id)
+        sequence = track.note_sequence
+        if sequence is None:
+            raise ReferenceNotesNotFound("Esta referência ainda não possui notas.")
+        if not changes:
+            return track
+
+        updated_notes = []
+        found = False
+        for note in sequence.notes:
+            if note.id == note_id:
+                updated_notes.append(replace(note, **changes))
+                found = True
+            else:
+                updated_notes.append(note)
+        if not found:
+            raise ReferenceNoteNotFound("Nota não encontrada.")
+
+        updated_sequence = replace(
+            sequence,
+            notes=tuple(updated_notes),
+            validation_state=ValidationState.NEEDS_REVIEW,
+        )
+        return self._persist_sequence(
+            track,
+            updated_sequence,
+            processing_status=ProcessingStatus.NEEDS_REVIEW,
+            data_source=track.data_source,
+        )
+
+    def delete_note(self, track_id: str, note_id: str) -> ReferenceTrack:
+        """Remove uma nota da sequência e marca a referência para revisão."""
+        track = self.get_track(track_id)
+        sequence = track.note_sequence
+        if sequence is None:
+            raise ReferenceNotesNotFound("Esta referência ainda não possui notas.")
+
+        remaining = tuple(note for note in sequence.notes if note.id != note_id)
+        if len(remaining) == len(sequence.notes):
+            raise ReferenceNoteNotFound("Nota não encontrada.")
+
+        updated_sequence = replace(
+            sequence,
+            notes=remaining,
+            validation_state=ValidationState.NEEDS_REVIEW,
+        )
+        return self._persist_sequence(
+            track,
+            updated_sequence,
+            processing_status=ProcessingStatus.NEEDS_REVIEW,
+            data_source=track.data_source,
+        )
+
+    def review_notes(self, track_id: str) -> ReferenceTrack:
+        """Marca a sequência como revisada e conclui o processamento."""
+        track = self.get_track(track_id)
+        sequence = track.note_sequence
+        if sequence is None:
+            raise ReferenceNotesNotFound("Esta referência ainda não possui notas.")
+        if sequence.is_empty:
+            raise ReferenceValidationError("Não há notas para revisar.")
+
+        reviewed = replace(sequence, validation_state=ValidationState.REVIEWED)
+        return self._persist_sequence(
+            track,
+            reviewed,
+            processing_status=ProcessingStatus.COMPLETED,
+            data_source=track.data_source,
+        )
+
+    def replace_note_sequence(
+        self, track_id: str, sequence: ReferenceNoteSequence
+    ) -> ReferenceTrack:
+        """Substitui as notas esperadas mantendo os metadados atuais."""
+        track = self.get_track(track_id)
+        return self._persist_sequence(
+            track,
+            sequence,
+            processing_status=ProcessingStatus.NEEDS_REVIEW,
+            data_source=track.data_source,
+        )
+
+    def _persist_sequence(
+        self,
+        track: ReferenceTrack,
+        sequence: ReferenceNoteSequence,
+        *,
+        processing_status: ProcessingStatus,
+        data_source: DataSource,
+        metadata: Mapping[str, object] | None = None,
+    ) -> ReferenceTrack:
+        now = datetime.now(UTC)
+        updated = replace(
+            track,
+            **(metadata or {}),
+            note_sequence=sequence,
+            processing_status=processing_status,
+            data_source=data_source,
+            updated_at=now,
+        )
+        if not self._repository.replace_note_sequence(track.id, sequence, updated_at=now):
+            raise ReferenceNotFound("Referência não encontrada.")
+        if not self._repository.update_metadata(updated):
+            raise ReferenceNotFound("Referência não encontrada.")
+        return self.get_track(track.id)
+
+    def _mark_failed_quietly(self, track_id: str) -> None:
+        try:
+            self.update_processing_status(track_id, ProcessingStatus.FAILED)
+        except ReferenceError:
+            logger.warning(
+                "Não foi possível marcar a referência %s como falha.",
+                track_id,
+                exc_info=True,
+            )
 
     def create_track(
         self,
@@ -161,16 +436,6 @@ class ReferenceLibraryService:
             updated_at=datetime.now(UTC),
         )
         if not self._repository.update_metadata(updated):
-            raise ReferenceNotFound("Referência não encontrada.")
-        return self.get_track(track_id)
-
-    def replace_note_sequence(
-        self, track_id: str, sequence: ReferenceNoteSequence
-    ) -> ReferenceTrack:
-        """Substitui as notas esperadas (usado pela extração do Marco 2.3)."""
-        if not self._repository.replace_note_sequence(
-            track_id, sequence, updated_at=datetime.now(UTC)
-        ):
             raise ReferenceNotFound("Referência não encontrada.")
         return self.get_track(track_id)
 

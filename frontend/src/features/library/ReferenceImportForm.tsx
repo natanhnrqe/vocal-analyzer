@@ -69,8 +69,8 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
         <div>
           <h2 id="import-title">Importar música de referência</h2>
           <p>
-            O arquivo é copiado para a biblioteca local. Formatos aceitos: WAV, MP3, FLAC,
-            OGG, M4A e AAC.
+            O arquivo é copiado para a biblioteca local. Formatos aceitos: WAV, MP3, FLAC, OGG, M4A
+            e AAC.
           </p>
         </div>
         <button type="button" className="button button--ghost" onClick={onCancel}>
@@ -166,7 +166,7 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
           {submitting ? 'Importando…' : 'Adicionar à biblioteca'}
         </button>
         <span className="import-form__hint">
-          A sequência de notas esperada será definida em uma etapa posterior.
+          Depois de importar, você poderá adicionar notas por MIDI ou extrair a melodia do áudio.
         </span>
       </div>
     </form>

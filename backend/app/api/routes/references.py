@@ -5,13 +5,19 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.api.dependencies import get_reference_service
+from app.audio_engine.midi_import import MAX_MIDI_BYTES
 from app.core.errors import AppError
 from app.reference.errors import (
     ReferenceAudioError,
     ReferenceError,
+    ReferenceExtractionError,
+    ReferenceMidiError,
+    ReferenceNoteNotFound,
+    ReferenceNotesNotFound,
     ReferenceNotFound,
     ReferenceStorageError,
     ReferenceValidationError,
@@ -19,6 +25,7 @@ from app.reference.errors import (
 from app.schemas.reference import (
     ReferenceMetadataUpdate,
     ReferenceNoteSequenceModel,
+    ReferenceNoteUpdate,
     ReferenceStatusModel,
     ReferenceStatusUpdate,
     ReferenceTrackDetailModel,
@@ -30,10 +37,31 @@ from app.services.reference_library import ReferenceLibraryService
 router = APIRouter(prefix="/references", tags=["referências"])
 Service = Annotated[ReferenceLibraryService, Depends(get_reference_service)]
 
+_MEDIA_TYPES = {
+    "WAV": "audio/wav",
+    "MP3": "audio/mpeg",
+    "FLAC": "audio/flac",
+    "OGG": "audio/ogg",
+    "M4A": "audio/mp4",
+    "AAC": "audio/aac",
+}
+
 
 def _to_app_error(error: ReferenceError) -> AppError:
+    if isinstance(error, ReferenceNotesNotFound):
+        return AppError(str(error), code="reference_notes_not_found", status_code=404)
+    if isinstance(error, ReferenceNoteNotFound):
+        return AppError(str(error), code="reference_note_not_found", status_code=404)
     if isinstance(error, ReferenceNotFound):
         return AppError(str(error), code="reference_not_found", status_code=404)
+    if isinstance(error, ReferenceMidiError):
+        status_code = 413 if error.code == "midi_too_large" else 400
+        return AppError(error.message, code=error.code, status_code=status_code)
+    if isinstance(error, ReferenceExtractionError):
+        status_code = 404 if error.code == "reference_audio_not_found" else 422
+        if error.code == "reference_extraction_failed":
+            status_code = 500
+        return AppError(error.message, code=error.code, status_code=status_code)
     if isinstance(error, ReferenceAudioError):
         status_code = 413 if error.code in {"audio_too_large", "audio_too_long"} else 400
         return AppError(error.message, code=error.code, status_code=status_code)
@@ -109,6 +137,25 @@ async def get_reference(track_id: str, service: Service) -> ReferenceTrackDetail
     return ReferenceTrackDetailModel.from_domain(track)
 
 
+@router.get(
+    "/{track_id}/audio",
+    summary="Reproduz o áudio original da referência",
+    response_class=FileResponse,
+)
+async def get_reference_audio(track_id: str, service: Service) -> FileResponse:
+    try:
+        path, track = await run_in_threadpool(service.get_audio_path, track_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+
+    return FileResponse(
+        path,
+        media_type=_MEDIA_TYPES.get(track.audio.format, "application/octet-stream"),
+        filename=track.audio.original_name,
+        content_disposition_type="inline",
+    )
+
+
 @router.patch(
     "/{track_id}",
     response_model=ReferenceTrackDetailModel,
@@ -175,6 +222,88 @@ async def get_reference_notes(track_id: str, service: Service) -> ReferenceNoteS
             status_code=404,
         )
     return ReferenceNoteSequenceModel.from_domain(sequence)
+
+
+@router.post(
+    "/{track_id}/notes/midi",
+    response_model=ReferenceTrackDetailModel,
+    summary="Importa um arquivo MIDI e substitui as notas esperadas",
+)
+async def import_reference_midi(
+    track_id: str,
+    midi: Annotated[UploadFile, File(description="Arquivo MIDI com as notas esperadas.")],
+    service: Service,
+) -> ReferenceTrackDetailModel:
+    data = await midi.read(MAX_MIDI_BYTES + 1)
+    try:
+        track = await run_in_threadpool(service.import_midi_notes, track_id, data)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    finally:
+        await midi.close()
+    return ReferenceTrackDetailModel.from_domain(track)
+
+
+@router.post(
+    "/{track_id}/notes/extract",
+    response_model=ReferenceTrackDetailModel,
+    summary="Extrai a melodia do áudio armazenado",
+)
+async def extract_reference_notes(track_id: str, service: Service) -> ReferenceTrackDetailModel:
+    try:
+        track = await run_in_threadpool(service.extract_notes, track_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    return ReferenceTrackDetailModel.from_domain(track)
+
+
+@router.patch(
+    "/{track_id}/notes/{note_id}",
+    response_model=ReferenceTrackDetailModel,
+    summary="Atualiza uma nota esperada",
+)
+async def update_reference_note(
+    track_id: str,
+    note_id: str,
+    payload: ReferenceNoteUpdate,
+    service: Service,
+) -> ReferenceTrackDetailModel:
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if "midi" in changes:
+        changes["midi_note"] = changes.pop("midi")
+    try:
+        track = await run_in_threadpool(service.update_note, track_id, note_id, changes)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    return ReferenceTrackDetailModel.from_domain(track)
+
+
+@router.delete(
+    "/{track_id}/notes/{note_id}",
+    response_model=ReferenceTrackDetailModel,
+    summary="Remove uma nota esperada",
+)
+async def delete_reference_note(
+    track_id: str, note_id: str, service: Service
+) -> ReferenceTrackDetailModel:
+    try:
+        track = await run_in_threadpool(service.delete_note, track_id, note_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    return ReferenceTrackDetailModel.from_domain(track)
+
+
+@router.post(
+    "/{track_id}/notes/review",
+    response_model=ReferenceTrackDetailModel,
+    summary="Marca a sequência de notas como revisada",
+)
+async def review_reference_notes(track_id: str, service: Service) -> ReferenceTrackDetailModel:
+    try:
+        track = await run_in_threadpool(service.review_notes, track_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    return ReferenceTrackDetailModel.from_domain(track)
 
 
 @router.delete(

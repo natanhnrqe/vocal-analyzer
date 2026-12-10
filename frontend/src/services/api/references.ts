@@ -1,14 +1,17 @@
 import type {
   ReferenceImportInput,
   ReferenceMetadataPatch,
+  ReferenceNotePatch,
   ReferenceNoteSequence,
   ReferenceTrackDetail,
   ReferenceTrackList,
 } from '../../types/reference'
+import { getApiBaseUrl } from '../../utils/env.ts'
 import { apiRequest } from './client.ts'
 
 const REFERENCES_PATH = '/references'
 const IMPORT_TIMEOUT_MS = 120_000
+const EXTRACTION_TIMEOUT_MS = 900_000
 
 export function listReferences(): Promise<ReferenceTrackList> {
   return apiRequest<ReferenceTrackList>(REFERENCES_PATH)
@@ -19,14 +22,10 @@ export function getReference(id: string): Promise<ReferenceTrackDetail> {
 }
 
 export function getReferenceNotes(id: string): Promise<ReferenceNoteSequence> {
-  return apiRequest<ReferenceNoteSequence>(
-    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes`,
-  )
+  return apiRequest<ReferenceNoteSequence>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/notes`)
 }
 
-export async function createReference(
-  input: ReferenceImportInput,
-): Promise<ReferenceTrackDetail> {
+export async function createReference(input: ReferenceImportInput): Promise<ReferenceTrackDetail> {
   const form = new FormData()
   form.append('audio', input.audio)
   form.append('title', input.title)
@@ -57,6 +56,57 @@ export async function deleteReference(id: string): Promise<void> {
   await apiRequest<void>(`${REFERENCES_PATH}/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
+}
+
+export function referenceAudioUrl(id: string): string {
+  return `${getApiBaseUrl()}${REFERENCES_PATH}/${encodeURIComponent(id)}/audio`
+}
+
+export async function importReferenceMidi(id: string, midi: File): Promise<ReferenceTrackDetail> {
+  const form = new FormData()
+  form.append('midi', midi)
+  return apiRequest<ReferenceTrackDetail>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/midi`,
+    { method: 'POST', body: form },
+    IMPORT_TIMEOUT_MS,
+  )
+}
+
+export function extractReferenceNotes(id: string): Promise<ReferenceTrackDetail> {
+  return apiRequest<ReferenceTrackDetail>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/extract`,
+    { method: 'POST' },
+    EXTRACTION_TIMEOUT_MS,
+  )
+}
+
+export function updateReferenceNote(
+  id: string,
+  noteId: string,
+  patch: ReferenceNotePatch,
+): Promise<ReferenceTrackDetail> {
+  return apiRequest<ReferenceTrackDetail>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    },
+  )
+}
+
+export function deleteReferenceNote(id: string, noteId: string): Promise<ReferenceTrackDetail> {
+  return apiRequest<ReferenceTrackDetail>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function reviewReferenceNotes(id: string): Promise<ReferenceTrackDetail> {
+  return apiRequest<ReferenceTrackDetail>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/review`,
+    { method: 'POST' },
+  )
 }
 
 function appendOptional(form: FormData, field: string, value: string | number | null | undefined) {

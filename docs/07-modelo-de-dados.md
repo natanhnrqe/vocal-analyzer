@@ -1,7 +1,8 @@
 # 07 — Modelo de dados
 
-> **Parcialmente implementado.** O Marco 2.1 implementou o modelo e o SQLite da
-> **biblioteca de músicas de referência** (ver
+> **Parcialmente implementado.** Os Marcos 2.1–2.3 implementaram o modelo e o SQLite da
+> **biblioteca de músicas de referência**, incluindo importação de MIDI, extração de
+> melodia e revisão de notas (ver
 > [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md)). As demais
 > entidades deste documento (usuários, projetos, análises e edições) continuam como
 > proposta para os próximos marcos.
@@ -18,7 +19,7 @@
   reproduzível.
 - **Exclusão explícita:** áudio pode ter retenção e remoção definidas (privacidade).
 
-### 1.1 Modelo implementado no Marco 2.1
+### 1.1 Modelo implementado nos Marcos 2.1–2.3
 
 A biblioteca usa SQLite local (ADR-012), com quatro tabelas e domínio puro:
 
@@ -262,9 +263,11 @@ Restrições previstas:
 | Song | — | — | Implementar | Reutilizar |
 | VocalTrack | — | — | Implementar | Reutilizar |
 
-No Marco 2.1, `Song`/`VocalTrack` foram materializados como `ReferenceTrack` +
+Nos Marcos 2.1–2.3, `Song`/`VocalTrack` foram materializados como `ReferenceTrack` +
 `ReferenceAudio` + sequência de notas, sem separar a faixa vocal nem exigir curadoria de
-licença. A separação em `VocalTrack` (Demucs/faixa isolada) continua futura.
+licença. Importação de MIDI e extração automática preenchem a sequência; a revisão manual
+altera notas e o estado de validação. A separação em `VocalTrack` (Demucs/faixa isolada)
+continua futura.
 
 ## 6. Decisões pendentes
 

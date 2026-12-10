@@ -1,8 +1,9 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marco 2.1 — concluído.** Esta etapa cria o modelo, a persistência, o armazenamento
-> de áudio, a API e a interface da biblioteca. Ela **não** extrai melodia, não reproduz
-> sincronizado e não compara a voz do usuário; isso pertence aos marcos seguintes.
+> **Marcos 2.1, 2.2 e 2.3 — concluídos.** A biblioteca importa áudio, importa MIDI,
+> extrai melodia do áudio, reproduz o arquivo original e permite revisar as notas. Ela
+> ainda **não** reproduz sincronizada com a captura nem compara a voz do usuário; isso
+> pertence aos próximos marcos.
 
 ## 1. Objetivo e escopo
 
@@ -11,19 +12,18 @@ combina:
 
 - um áudio original (a música ou uma faixa vocal);
 - metadados musicais editáveis (título, artista, BPM, tonalidade e compasso);
-- uma sequência de notas esperadas, opcional nesta etapa;
+- uma sequência de notas esperadas, importada de MIDI ou extraída do áudio;
 - um estado explícito de processamento e a origem dos dados.
 
-O Marco 2.1 entrega a **biblioteca**: importar, listar, consultar, editar metadados,
-consultar o estado e excluir. As notas já têm modelo e persistência prontos para a
-importação de MIDI (2.2) e a extração automática (2.3), mas nenhum endpoint as gera.
+A biblioteca entrega **importar, listar, consultar, editar metadados, consultar o estado,
+excluir, reproduzir o áudio, importar MIDI, extrair melodia e revisar/editar notas**.
 
 ### Fora do escopo
 
-- Reprodução sincronizada com a captura.
+- Reprodução sincronizada com a captura e alinhamento temporal.
 - Separação de voz (Demucs) e remoção de vocais.
-- Extração de melodia, importação de MIDI e edição avançada de notas.
-- Comparação, alinhamento, pontuação e treinamento.
+- Comparação, pontuação e treinamento completo.
+- Adicionar notas manualmente pela interface ou dividir uma nota em duas.
 - Autenticação, multiusuário e servidor remoto.
 
 ## 2. Arquitetura
@@ -47,9 +47,11 @@ flowchart LR
 | --- | --- | --- |
 | `app/reference/` | Modelos, erros e armazenamento de áudio. | `audio_engine`, stdlib |
 | `app/persistence/` | Conexão SQLite, migrações e repositório. | `reference`, stdlib |
-| `app/services/reference_library.py` | Casos de uso e consistência banco/arquivo. | domínio, persistência, storage |
+| `app/services/reference_library.py` | Casos de uso e consistência banco/arquivo. | domínio, persistência, storage, `audio_engine` |
+| `app/audio_engine/midi_import.py` | Leitura pura de MIDI (notas, BPM, tonalidade e compasso). | `mido` |
+| `app/audio_engine/pitch.py` e `segmentation.py` | Extração de F0 e segmentação usadas na melodia. | Librosa |
 | `app/schemas/reference.py` | Contratos HTTP (`from_domain`). | Pydantic |
-| `app/api/routes/references.py` | Endpoints, upload e tradução de erros. | FastAPI, serviço |
+| `app/api/routes/references.py` | Endpoints, upload, streaming e tradução de erros. | FastAPI, serviço |
 
 Regras mantidas:
 
@@ -263,16 +265,65 @@ traduzem o domínio com `from_domain`.
 | `GET` | `/references/{id}/status` | Consulta o estado de processamento. |
 | `PUT` | `/references/{id}/status` | Atualiza o estado de processamento. |
 | `GET` | `/references/{id}/notes` | Consulta a sequência de notas esperadas. |
+| `POST` | `/references/{id}/notes/midi` | Importa MIDI e substitui as notas (multipart `midi`). |
+| `POST` | `/references/{id}/notes/extract` | Extrai a melodia do áudio armazenado. |
+| `PATCH` | `/references/{id}/notes/{note_id}` | Atualiza MIDI, início, fim, confiança ou voz de uma nota. |
+| `DELETE` | `/references/{id}/notes/{note_id}` | Remove uma nota da sequência. |
+| `POST` | `/references/{id}/notes/review` | Marca a sequência como revisada e conclui o processamento. |
+| `GET` | `/references/{id}/audio` | Reproduz o áudio original com suporte a `Range`. |
 | `DELETE` | `/references/{id}` | Exclui a referência e o áudio associado (204). |
 
 ### 6.1 Criação
 
 Campos de formulário: `title` (obrigatório), `artist`, `bpm`, `key_signature`,
 `time_signature` (opcionais) e `audio` (arquivo). A referência nasce com
-`processing_status = pending` e `data_source = manual`; **a API não extrai notas** nesta
-etapa. A duração e o formato vêm do conteúdo validado.
+`processing_status = pending` e `data_source = manual`; a criação **não** extrai notas. A
+duração e o formato vêm do conteúdo validado.
 
-### 6.2 Erros
+### 6.2 Importação de MIDI
+
+`POST /references/{id}/notes/midi` recebe um arquivo em `multipart/form-data` com o campo
+`midi`, limitado a 2 MiB e 50 mil notas. A leitura com `mido`:
+
+- respeita mudanças de andamento e converte ticks para segundos;
+- trata canais como vozes e ignora o canal 9 (percussão);
+- preserva notas repetidas e sobreposições;
+- fecha notas sem `Note Off` no último instante do arquivo;
+- preenche BPM, tonalidade e compasso somente quando a referência ainda não os tem.
+
+A sequência anterior é substituída, fica com `source = midi_import`,
+`validation_state = unvalidated` e a referência vai para `needs_review`.
+
+### 6.3 Extração de melodia
+
+`POST /references/{id}/notes/extract` lê o áudio armazenado, reamostra para 22.050 Hz e
+executa o mesmo pYIN + segmentação do laboratório. A referência passa por `processing`;
+no sucesso, a sequência fica com `source = audio_extraction`,
+`validation_state = needs_review` e `extraction_method` registra a versão do analisador.
+Se nenhuma nota estável for detectada, a referência fica `failed` e a API devolve
+`422 reference_extraction_empty`.
+
+A extração é **síncrona**: ocupa uma thread do servidor e pode demorar em músicas longas.
+O frontend usa timeout de 15 minutos para essa chamada.
+
+### 6.4 Revisão e edição
+
+- `PATCH /references/{id}/notes/{note_id}` aceita `midi` (0–127), `start_seconds`,
+  `end_seconds`, `confidence` (0–1) e `voice`. O intervalo precisa continuar válido.
+- `DELETE /references/{id}/notes/{note_id}` remove apenas a nota indicada.
+- Toda edição volta a sequência para `needs_review`.
+- `POST /references/{id}/notes/review` marca `validation_state = reviewed` e a referência
+  como `completed`. Uma sequência vazia não pode ser revisada.
+
+### 6.5 Reprodução
+
+`GET /references/{id}/audio` devolve o arquivo original com o `Content-Type` derivado do
+formato detectado, `Content-Disposition: inline` e suporte a requisições parciais
+(`Range`) fornecido pelo `FileResponse`. O nome original é usado apenas na resposta; o
+arquivo é localizado pela chave interna. Se o arquivo sumiu, a resposta é
+`404 reference_audio_not_found`.
+
+### 6.6 Erros
 
 O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 
@@ -280,14 +331,19 @@ O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 | --- | --- | --- |
 | Referência inexistente | 404 | `reference_not_found` |
 | Notas ainda não definidas | 404 | `reference_notes_not_found` |
+| Nota inexistente | 404 | `reference_note_not_found` |
+| Áudio da referência ausente | 404 | `reference_audio_not_found` |
 | Áudio vazio/inválido, metadados inválidos | 400 | `empty_audio`, `invalid_reference_audio`, `invalid_reference` |
-| Arquivo acima do tamanho/duração | 413 | `audio_too_large`, `audio_too_long` |
+| MIDI vazio/inválido | 400 | `empty_midi`, `invalid_midi` |
+| Arquivo acima do tamanho/duração | 413 | `audio_too_large`, `audio_too_long`, `midi_too_large` |
+| Extração sem notas estáveis | 422 | `reference_extraction_empty` |
+| Falha interna na extração | 500 | `reference_extraction_failed` |
 | Falha de escrita/remoção do arquivo | 500 | `reference_storage_error` |
 | Corpo/formato inválido | 422 | `validation_error` |
 
 Erros de domínio são traduzidos na rota; o domínio não conhece HTTP.
 
-### 6.3 Configuração
+### 6.7 Configuração
 
 | Variável | Padrão | Efeito |
 | --- | --- | --- |
@@ -309,7 +365,8 @@ frontend/src/
 │   ├── LibraryPage.tsx        # orquestra lista, detalhe e importação
 │   ├── ReferenceList.tsx      # lista com estado e arquivo
 │   ├── ReferenceImportForm.tsx# upload + metadados + validação local
-│   ├── ReferenceDetail.tsx    # metadados, áudio, notas e exclusão
+│   ├── ReferenceDetail.tsx    # metadados, player, notas e exclusão
+│   ├── ReferenceNotesEditor.tsx# MIDI, extração, edição e revisão
 │   ├── referenceFormat.ts     # funções puras (formatação/validação)
 │   └── LibraryPage.css        # identidade visual reaproveitada
 ├── services/api/references.ts # cliente HTTP tipado
@@ -323,14 +380,21 @@ Funcionalidades:
   origem e nome do arquivo.
 - **Importar** áudio com título pré-preenchido a partir do nome do arquivo, artista e
   metadados opcionais; erros de validação aparecem no formulário.
+- **Reproduzir** o áudio original no detalhe com o player nativo do navegador.
+- **Importar MIDI** pelo seletor de arquivo; a sequência anterior é substituída.
+- **Extrair melodia** do áudio com confirmação explícita, avisando que a análise pode
+  demorar e substitui as notas atuais.
+- **Editar** nota (MIDI, início, fim e confiança), **remover** nota e **marcar a sequência
+  como revisada**.
 - **Ver detalhes** de áudio (formato, taxa, canais, tamanho) e da sequência de notas,
-  quando existir.
+  com origem, método, validação e confiança.
 - **Editar** título/artista e demais metadados, refletindo a mudança na lista.
-- **Excluir** com confirmação explícita, avisando que o áudio também será removido.
-- Aviso claro de que a sequência de notas esperadas será definida em etapa posterior.
+- **Excluir** a referência com confirmação explícita, avisando que o áudio também será
+  removido.
 
 O cliente HTTP reutiliza `apiRequest` (base URL, timeout, `ApiError`, envelope de erro) e
-envia a importação como `FormData`, sem definir `Content-Type` manualmente.
+envia importações como `FormData`, sem definir `Content-Type` manualmente. A URL do player
+usa a mesma base configurada (`VITE_API_BASE_URL`).
 
 ## 8. Testes
 
@@ -342,14 +406,17 @@ envia a importação como `FormData`, sem definir `Content-Type` manualmente.
 | `tests/test_reference_repository.py` | CRUD, cascata, integridade referencial, reabertura do banco, substituição de sequência. |
 | `tests/test_reference_storage.py` | Chave segura, gravação atômica, idempotência, remoção e limpeza após falha do banco. |
 | `tests/test_reference_api.py` | Fluxo completo, listagem, edição, exclusão, áudio no diretório gerenciado, validação de conteúdo, limites, erros e notas. |
+| `tests/test_reference_notes_api.py` | Importação MIDI, metadados preenchidos, extração de melodia, streaming do áudio, edição/remoção/revisão e erros. |
+| `tests/test_midi_import.py` | Leitura de MIDI, andamento, notas simultâneas/repetidas, percussão, notas sem fim e limites. |
 
 A fixture `client` usa `tmp_path` para banco e áudio, sem tocar `backend/data`.
 
 ### Frontend
 
 `tests/referenceFormat.test.mjs` cobre formatação, rótulos, validação de título e BPM,
-derivação do título e resumo de notas. `tests/referenceApi.test.mjs` cobre multipart,
-JSON de atualização, listagem, consulta e exclusão com `fetch` simulado.
+derivação do título e resumo de notas. `tests/referenceApi.test.mjs` cobre multipart de
+áudio e MIDI, JSON de atualização, listagem, consulta, exclusão, extração, edição de notas,
+revisão e URL do player com `fetch` simulado.
 
 ### Comandos
 
@@ -368,11 +435,15 @@ pnpm build
 
 ## 9. Limitações conhecidas
 
-- Não há extração de notas nem importação de MIDI: `note_sequence` fica `null` até o
-  Marco 2.2/2.3.
-- Não há reprodução do áudio na interface; o arquivo é armazenado, mas ainda não é
-  servido por endpoint de streaming.
-- O endpoint de notas existe para consumo futuro; a edição de notas não foi implementada.
+- A extração de melodia é **síncrona** e pode demorar em músicas longas; não há fila,
+  cancelamento nem progresso em tempo real.
+- pYIN + segmentação são uma heurística: oitavas, vibrato extremo, ruído e instrumentos
+  podem gerar notas erradas. A revisão manual existe justamente por isso.
+- O MIDI importado não é alinhado ao áudio; a interface não valida se as durações
+  coincidem.
+- Não é possível adicionar ou dividir notas pela interface; é preciso reimportar MIDI,
+  reextrair ou editar as notas existentes.
+- A reprodução é simples (player nativo), sem sincronização com a captura ou comparação.
 - A API é local e **sem autenticação**: qualquer cliente com acesso à porta pode ler,
   importar e excluir. Não expor publicamente.
 - O SQLite é local e adequado a um único usuário/processo; não há concorrência
@@ -387,15 +458,15 @@ pnpm build
 - A interface não tem testes de DOM (o projeto não possui biblioteca de testes de
   componentes); só as funções puras e o cliente HTTP são testados.
 
-## 10. Próximos passos (Marco 2.2/2.3)
+## 10. Próximos passos (Marco 2.4+)
 
-1. **Importação de MIDI** para preencher `note_sequence` com origem `midi_import`.
-2. **Extração de melodia** do áudio, com estado `processing`/`needs_review` e
-   `validation_state` coerente.
-3. **Reprodução** do áudio armazenado (endpoint de streaming e player no detalhe).
-4. **Edição/revisão** de notas (mover, dividir, ajustar confiança) antes de usar como
-   referência de treino.
-5. **Alinhamento e comparação** da execução do usuário com a referência (Marco 2.4+).
+1. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
+2. **Reprodução sincronizada com a captura** e compensação de latência.
+3. **Alinhamento temporal** entre a execução e a referência.
+4. **Comparação de afinação, oitava, duração e timing**, com classificação de erros.
+5. **Pontuação determinística e relatório visual** no piano roll.
+6. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
+   progresso/cancelamento.
 
 O modelo já suporta notas repetidas, múltiplas vozes, origem por nota e versionamento de
 schema, evitando migrações estruturais nessas etapas.
@@ -405,10 +476,17 @@ schema, evitando migrações estruturais nessas etapas.
 1. Inicie o backend e o frontend conforme o README.
 2. Abra `http://localhost:5173/#library`.
 3. Importe um WAV/MP3 curto; confirme a mensagem de duração/formato e o cartão na lista.
-4. Abra os detalhes, edite título e artista e confirme a atualização na lista.
-5. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
+4. Reproduza o áudio no player do detalhe.
+5. Importe um MIDI com algumas notas e confira a tabela, o BPM/tonalidade preenchidos e o
+   estado “Revisão necessária”.
+6. Edite uma nota (MIDI, início, fim ou confiança), remova outra e marque a sequência como
+   revisada; o estado deve virar “Concluída”.
+7. Em outra referência, use **Extrair melodia do áudio** e confirme que as notas aparecem
+   com origem “Extração de áudio”.
+8. Abra os detalhes, edite título e artista e confirme a atualização na lista.
+9. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
    o nome enviado não virou caminho.
-6. Reinicie o backend e recarregue a página: a referência deve continuar lá.
-7. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
-8. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, notas e
-   status.
+10. Reinicie o backend e recarregue a página: a referência e as notas devem continuar lá.
+11. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
+12. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
+    MIDI, extração, notas, revisão e status.

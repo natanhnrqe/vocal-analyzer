@@ -125,13 +125,13 @@ class SqliteReferenceRepository:
             return self._load_note_sequence(connection, track_id)
 
     def update_metadata(self, track: ReferenceTrack) -> bool:
-        """Atualiza apenas metadados editáveis e o estado de processamento."""
+        """Atualiza metadados editáveis, origem e estado de processamento."""
         with self._connection() as connection:
             cursor = connection.execute(
                 """
                 UPDATE reference_tracks
                 SET title = ?, artist = ?, bpm = ?, key_signature = ?,
-                    time_signature = ?, processing_status = ?, updated_at = ?
+                    time_signature = ?, processing_status = ?, data_source = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -141,6 +141,7 @@ class SqliteReferenceRepository:
                     track.key_signature,
                     track.time_signature,
                     str(track.processing_status),
+                    str(track.data_source),
                     track.updated_at.isoformat(),
                     track.id,
                 ),

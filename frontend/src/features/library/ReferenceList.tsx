@@ -1,11 +1,6 @@
 import { StatusBadge } from '../../components/StatusBadge'
 import type { ReferenceTrackSummary } from '../../types/reference'
-import {
-  formatDuration,
-  sourceLabel,
-  statusLabel,
-  statusTone,
-} from './referenceFormat'
+import { formatDuration, sourceLabel, statusLabel, statusTone } from './referenceFormat'
 
 interface ReferenceListProps {
   tracks: ReferenceTrackSummary[]
@@ -42,8 +37,8 @@ export function ReferenceList({ tracks, selectedId, onSelect }: ReferenceListPro
                 />
               </span>
               <span className="reference-list__meta">
-                {track.artist || 'Artista não informado'} · {formatDuration(track.duration_seconds)} ·{' '}
-                {sourceLabel(track.data_source)}
+                {track.artist || 'Artista não informado'} · {formatDuration(track.duration_seconds)}{' '}
+                · {sourceLabel(track.data_source)}
               </span>
               <span className="reference-list__file">{track.audio.original_name}</span>
             </button>

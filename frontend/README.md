@@ -85,24 +85,26 @@ do arquivo e permite informar artista, BPM, tonalidade e compasso. A lista mostr
 duração, origem e arquivo; o detalhe permite editar metadados e excluir com confirmação,
 avisando que o áudio também será removido.
 
-A sequência de notas esperadas ainda aparece vazia: a importação de MIDI e a extração
-automática pertencem às próximas etapas. A biblioteca depende do backend e usa o mesmo
-cliente HTTP tipado do laboratório. Detalhes em
+O detalhe reproduz o áudio original, importa notas por MIDI (`.mid`/`.midi`) e extrai a
+melodia do áudio com pYIN. As notas podem ser editadas (MIDI, início, fim e confiança),
+removidas e marcadas como revisadas. A extração é síncrona, avisa que pode demorar e
+substitui a sequência atual. A biblioteca depende do backend e usa o mesmo cliente HTTP
+tipado do laboratório. Detalhes em
 [../docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
 
 ## Scripts
 
-| Script              | Função                                     |
-| ------------------- | ------------------------------------------ |
-| `pnpm dev`          | Dev server com HMR.                        |
-| `pnpm build`        | Typecheck + build de produção em `dist/`.  |
-| `pnpm preview`      | Servir o build em <http://localhost:4173>. |
+| Script              | Função                                              |
+| ------------------- | --------------------------------------------------- |
+| `pnpm dev`          | Dev server com HMR.                                 |
+| `pnpm build`        | Typecheck + build de produção em `dist/`.           |
+| `pnpm preview`      | Servir o build em <http://localhost:4173>.          |
 | `pnpm test`         | Testar áudio, download, MIDI, ao vivo e biblioteca. |
-| `pnpm lint`         | Lint com oxlint.                           |
-| `pnpm lint:fix`     | Lint com correções automáticas.            |
-| `pnpm typecheck`    | Verificação de tipos com TypeScript.       |
-| `pnpm format`       | Formatação com Prettier.                   |
-| `pnpm format:check` | Verifica formatação sem alterar.           |
+| `pnpm lint`         | Lint com oxlint.                                    |
+| `pnpm lint:fix`     | Lint com correções automáticas.                     |
+| `pnpm typecheck`    | Verificação de tipos com TypeScript.                |
+| `pnpm format`       | Formatação com Prettier.                            |
+| `pnpm format:check` | Verifica formatação sem alterar.                    |
 
 ## Configuração
 

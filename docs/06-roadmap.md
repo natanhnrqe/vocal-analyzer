@@ -142,7 +142,32 @@ extração de melodia, reprodução sincronizada ou comparação.
 | Tela `#library` com importação, edição e exclusão | `pnpm typecheck`, `lint`, `build` e testes de helpers/serviço. |
 
 Detalhes em [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md). As notas
-esperadas ficam `null` até a importação de MIDI (2.2) ou a extração automática (2.3).
+esperadas ficam `null` até a importação de MIDI ou a extração automática.
+
+### Marco 2.2 — Importação de MIDI (concluído)
+
+- `POST /references/{id}/notes/midi` lê o arquivo com `mido`, respeita mudanças de
+  andamento, separa canais em vozes, ignora percussão e preserva notas repetidas.
+- Preenche BPM, tonalidade e compasso quando a referência ainda não os tem.
+- Substitui a sequência anterior e deixa a referência em `needs_review` para revisão.
+
+### Marco 2.3 — Extração, reprodução e revisão de notas (concluído)
+
+- `POST /references/{id}/notes/extract` reutiliza o pYIN e a segmentação do laboratório
+  sobre o áudio armazenado, marcando a sequência como `needs_review`.
+- `GET /references/{id}/audio` serve o arquivo original com suporte a range; o detalhe
+  ganhou player.
+- Notas podem ser editadas (`PATCH`), removidas (`DELETE`) e a sequência marcada como
+  revisada (`POST .../notes/review`), concluindo o processamento.
+- A extração continua síncrona: músicas longas podem demorar e ocupam uma thread do
+  servidor. O fluxo assíncrono com fila fica para a comparação em tempo real.
+
+Critérios verificados nesta etapa:
+
+- [x] Importar MIDI e visualizar as notas esperadas.
+- [x] Extrair melodia do áudio armazenado.
+- [x] Reproduzir o áudio armazenado na interface.
+- [x] Editar, remover e revisar notas antes do treino.
 
 ### Tarefas técnicas
 

@@ -2,12 +2,7 @@
 
 export type DataSource = 'midi_import' | 'audio_extraction' | 'manual' | 'external'
 
-export type ProcessingStatus =
-  | 'pending'
-  | 'processing'
-  | 'completed'
-  | 'failed'
-  | 'needs_review'
+export type ProcessingStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'needs_review'
 
 export type ValidationState = 'unvalidated' | 'needs_review' | 'reviewed'
 
@@ -75,6 +70,14 @@ export interface ReferenceMetadataPatch {
   bpm?: number | null
   key_signature?: string | null
   time_signature?: string | null
+}
+
+export interface ReferenceNotePatch {
+  midi?: number
+  start_seconds?: number
+  end_seconds?: number
+  confidence?: number
+  voice?: number
 }
 
 export interface ReferenceImportInput {
