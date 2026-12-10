@@ -208,6 +208,29 @@ def test_pitch_change_separates_notes_at_the_transition() -> None:
     assert notes[1].start_seconds >= 0.5
 
 
+def test_short_note_between_long_notes_is_not_swallowed() -> None:
+    frames = sequence(
+        (0.0, 0.5, 440.0),
+        (0.5, 0.7, 523.2511306011972),
+        (0.7, 1.2, 440.0),
+    )
+
+    notes = segment_notes(frames)
+
+    assert [note.midi for note in notes] == [69, 72, 69]
+    assert notes[1].start_seconds == pytest.approx(0.5)
+    assert notes[1].end_seconds == pytest.approx(0.69)
+
+
+def test_short_note_before_long_note_keeps_both() -> None:
+    frames = sequence((0.0, 0.2, 440.0), (0.3, 1.3, 493.8833012561241))
+
+    notes = segment_notes(frames)
+
+    assert [note.midi for note in notes] == [69, 71]
+    assert notes[0].end_seconds == pytest.approx(0.19)
+
+
 def test_adjacent_semitones_remain_separate_notes() -> None:
     frames = hold(0.0, 0.5, 440.0) + hold(0.5, 1.0, 466.1637615180899)
 

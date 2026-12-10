@@ -189,9 +189,9 @@ test(
 
     assert.equal(metrics.overlaps.length, 0, 'blocos de nota não podem se sobrepor')
     assert.equal(metrics.silenceFalsePositives.length, 0, 'não pode haver nota no silêncio')
-    assert.ok(metrics.coverage >= 0.7, `cobertura baixa: ${metrics.coverage.toFixed(3)}`)
+    assert.ok(metrics.coverage >= 0.8, `cobertura baixa: ${metrics.coverage.toFixed(3)}`)
     assert.ok(
-      metrics.fragmentationExtra <= 6,
+      metrics.fragmentationExtra <= 5,
       `fragmentação excessiva: ${metrics.fragmentationExtra}`,
     )
     assert.ok(metrics.fused.length <= 1, `notas fundidas: ${metrics.fused.length}`)

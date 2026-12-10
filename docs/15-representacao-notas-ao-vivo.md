@@ -105,7 +105,9 @@ passa a esperar 0,6 s.
 
 Ainda há fragmentação quando a oscilação é muito ampla e cruza um semitom (por exemplo
 2 Hz com 80 cents, ou 1,5 Hz com 100 cents). Nesses casos o segmentador prefere não unir
-tudo, porque a mesma evidência poderia esconder uma mudança real de nota.
+tudo, porque a mesma evidência poderia esconder uma mudança real de nota. Na gravação
+real, o trecho de `5,54–6,43 s` (vibrato de ~127 cents de pico a pico) ainda vira três
+blocos por esse motivo.
 
 ### 3.3 Silêncio inicial aparecia como incerteza
 
@@ -207,6 +209,44 @@ Se a perda aparecer no monitor com microfone real, o caminho para atribuí-la é
 aparece como `quiet`; mistura de duas notas aparece como `low-periodicity` com
 periodicidade entre ~0,5 e 0,8. Isso separa problema de captura, pausa e transição.
 
+### 3.6 Nota curta entre notas longas era engolida
+
+A estabilidade de um quadro era aceita apenas por janelas de 0,20 s (ataque) e 0,60 s
+(vibrato). Uma nota de ~0,2 s entre duas notas longas não cabe inteira em nenhuma das
+duas: a janela sempre inclui o vizinho de altura diferente, o desvio e a dispersão
+estouram e a nota não forma núcleo. O caso sintético `A4 (0,5 s) → C5 (0,2 s) → A4`
+produzia **duas** notas e perdia o C5.
+
+A correção aceita uma terceira janela, com a duração da menor nota aceita
+(`minNoteSeconds`, 0,12 s). Um patamar que dura ao menos isso já é evidência de nota; a
+janela é **adicional**, não substitui as anteriores, então vibrato e notas longas
+continuam cobertos e o glissando contínuo continua sem gerar bloco. Em
+`noteSegmentation.ts` e `segmentation.py`, a mudança é uma linha em `stableAt`/`stable_at`.
+
+Na gravação real, a mudança recupera cinco trechos curtos que antes não tinham bloco
+(`2,78 s`, `4,34 s`, `7,44 s`, `11,32 s` e `21,67 s`). O custo é pequeno: o erro de fim
+p95 sobe de 162 ms para 174 ms e a duração mediana de 42 ms para 48 ms, porque os novos
+blocos incluem bordas que antes eram descartadas.
+
+| Métrica (gravação real) | Antes de 3.6 | Depois de 3.6 |
+| --- | --- | --- |
+| Blocos segmentados | 31 | 34 |
+| Trechos com bloco dedicado | 24/33 | **29/33** |
+| Fragmentação extra | 5 | **4** |
+| Blocos fundidos | 1 | 1 |
+| Sobreposições | 0 | **0** |
+| Notas dentro de silêncio | 0 | **0** |
+| Erro de início, mediana | 31 ms | 29 ms |
+| Erro de início, p95 | 235 ms | 235 ms |
+| Erro de fim, mediana | 20 ms | 23 ms |
+| Erro de fim, p95 | 162 ms | 174 ms |
+| Erro de duração, mediana | 42 ms | 48 ms |
+
+Os quatro trechos anotados que continuam sem bloco (`1,91 s`, `7,69 s`, `25,63 s` e
+`26,22 s`) são rampas de passagem entre duas notas, não patamares: a F0 não fica estável
+por 0,12 s em nenhum deles. Criar bloco ali exigiria inventar uma nota que o áudio não
+sustenta.
+
 ## 4. Antes e depois na gravação real
 
 | Métrica | Antes | Depois |
@@ -231,12 +271,18 @@ nove restantes são passagens rápidas em que a F0 não forma um patamar estáve
 exemplo 2,78 s, 4,34 s, 7,44 s e 11,32 s); eles continuam visíveis na curva contínua,
 mas não viram bloco. A cobertura de quadros do detector permanece 96,6%.
 
+A seção 3.6 recuperou cinco desses trechos com a janela curta de estabilidade,
+elevando a cobertura para 29/33 e reduzindo a fragmentação extra de 5 para 4. Os números
+desta tabela descrevem apenas a correção de sobreposição de 3.1 e são mantidos como
+histórico.
+
 ## 5. Testes
 
 - `frontend/tests/noteSegmentation.test.mjs`: vibrato de 6 Hz, vibrato lento de 2 Hz,
-  glissando, semitons adjacentes, silêncio, lacuna de captura e notas repetidas com
-  outra nota no meio.
-- `backend/tests/test_segmentation.py`: os mesmos cenários no segmentador autoritativo.
+  glissando, semitons adjacentes, silêncio, lacuna de captura, notas repetidas com
+  outra nota no meio e nota curta entre duas longas.
+- `backend/tests/test_segmentation.py`: os mesmos cenários no segmentador autoritativo,
+  incluindo a nota curta entre duas longas.
 - `frontend/tests/liveDetection.test.mjs`: tons puros, harmônicos, ruído, piso de ruído
   no início da captura, period doubling e diagnósticos por quadro.
 - `backend/tests/test_pitch_benchmark.py`: equivalentes do porte Python, incluindo
@@ -255,10 +301,20 @@ mas não viram bloco. A cobertura de quadros do detector permanece 96,6%.
   medir erro de borda e fragmentação nos trechos anotados, mas não prova recall de
   todas as notas rápidas.
 - Passagens muito curtas ou sem patamar estável aparecem só na curva, não como bloco.
-  Isso é deliberado: criar um bloco para cada semitom de um glissando seria pior.
-- Vibrato lento e muito amplo que cruza um semitom ainda pode fragmentar. Unir esses
-  blocos exigiria distinguir oscilação de mudança real com mais contexto; não foi feito
-  nesta etapa para não esconder transições.
+  Isso é deliberado: criar um bloco para cada semitom de um glissando seria pior. Um
+  glissando contínuo de 12 semitons/s produz **zero** blocos; a curva mostra o
+  movimento, mas não há nota estável para representar.
+- Vibrato muito amplo que cruza um semitom ainda pode fragmentar. Unir esses blocos
+  exigiria distinguir oscilação de mudança real com mais contexto; não foi feito nesta
+  etapa para não esconder transições. O caso de `5,54–6,43 s` (~127 cents de pico a
+  pico) continua com três blocos.
+- Duas notas rearticuladas adjacentes separadas por menos de um semitom e sem silêncio
+  (por exemplo `22,73–23,60 s`, 68 cents de diferença) são fundidas em um bloco. A
+  segmentação usa só pitch; sem envelope de energia ou onset, a diferença é menor que o
+  raio de separação e não há evidência para dividir sem inventar.
+- A janela curta usa `minNoteSeconds`; diminuí-la muito (abaixo de ~0,1 s) aumenta a
+  sensibilidade a jitter e pode fragmentar notas. O padrão de 0,12 s foi escolhido com a
+  gravação real e os cenários sintéticos.
 - O atraso de captura de até 40 ms e o atraso físico do ataque não foram alterados.
   Reduzir buffers ou janela de análise é uma decisão separada, com impacto em saltos e
   ruído.

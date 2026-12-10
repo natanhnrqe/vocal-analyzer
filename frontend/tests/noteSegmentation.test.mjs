@@ -166,6 +166,31 @@ test('pitch incerto é tratado como ausência de pitch', () => {
   assert.ok(notes[0].startSeconds >= 0.2)
 })
 
+test('nota curta entre duas notas longas não é engolida', () => {
+  const events = sequence([0, 0.5, 440], [0.5, 0.7, 523.2511306011972], [0.7, 1.2, 440])
+
+  const notes = segmentLiveNotes(events, 1.3)
+
+  assert.deepEqual(
+    notes.map((note) => note.midi),
+    [69, 72, 69],
+  )
+  close(notes[1].startSeconds, 0.5)
+  close(notes[1].endSeconds, 0.69)
+})
+
+test('nota curta antes de uma longa mantém as duas', () => {
+  const events = sequence([0, 0.2, 440], [0.3, 1.3, 493.8833012561241])
+
+  const notes = segmentLiveNotes(events, 1.5)
+
+  assert.deepEqual(
+    notes.map((note) => note.midi),
+    [69, 71],
+  )
+  close(notes[0].endSeconds, 0.19)
+})
+
 test('semitons adjacentes continuam sendo notas separadas', () => {
   const events = [...hold(0, 0.5, 440), ...hold(0.5, 1, 466.1637615180899)]
   const notes = segmentLiveNotes(events, 1.2)

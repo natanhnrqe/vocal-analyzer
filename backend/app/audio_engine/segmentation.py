@@ -45,7 +45,8 @@ class SegmentationConfig:
     Os padrões foram escolhidos para voz cantada:
 
     - ``min_note_seconds=0.12``: descarta blips de ruído sem apagar notas
-      musicais curtas.
+      musicais curtas. Também é a largura da janela curta de estabilidade que
+      detecta notas breves entre notas longas (ver ``_stable_flags``).
     - ``smoothing_seconds=0.10``: mediana curta reduz jitter de frame sem
       borrar uma transição inteira.
     - ``drift_window_seconds=0.20``: janela curta, mantém o ataque responsivo. A
@@ -207,9 +208,16 @@ def _stable_flags(
     for index in range(len(times)):
         # A janela curta mantém o ataque responsivo; a longa cobre o ciclo do
         # vibrato lento. Uma rampa real falha nas duas porque não volta ao centro.
+        #
+        # A terceira janela tem a duração da menor nota aceita. Uma nota breve
+        # entre duas notas longas não tem extensão suficiente para satisfazer
+        # nenhuma das janelas sem incluir os vizinhos, então era engolida. Um
+        # patamar que dura ao menos ``min_note_seconds`` já é evidência de nota;
+        # essa janela apenas amplia a aceitação, sem relaxar as anteriores.
         flags.append(
             stable_at(index, config.drift_window_seconds)
             or stable_at(index, _VIBRATO_WINDOW_SECONDS)
+            or stable_at(index, config.min_note_seconds)
         )
     return flags
 

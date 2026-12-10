@@ -222,7 +222,18 @@ function stableFlags(
     // A short window keeps the onset responsive; a longer one covers a full
     // cycle of slow vibrato (1.5-3 Hz), whose half-cycle otherwise looks like a
     // real pitch drift. Real ramps fail both because they never return.
-    return stableAt(config.driftWindowSeconds) || stableAt(VIBRATO_WINDOW_SECONDS)
+    //
+    // The third window is as short as the shortest note we accept. A brief
+    // note between two longer ones has no span wide enough to satisfy either
+    // window without also including its neighbours, so it used to be swallowed.
+    // A plateau that lasts at least `minNoteSeconds` is itself evidence of a
+    // note, and this only adds an acceptance path: vibrato and long notes stay
+    // covered by the windows above.
+    return (
+      stableAt(config.driftWindowSeconds) ||
+      stableAt(VIBRATO_WINDOW_SECONDS) ||
+      stableAt(config.minNoteSeconds)
+    )
   })
 }
 
