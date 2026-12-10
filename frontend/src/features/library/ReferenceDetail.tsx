@@ -3,7 +3,10 @@ import { StatusBadge } from '../../components/StatusBadge'
 import { deleteReference, referenceAudioUrl, updateReference } from '../../services/api/references'
 import type { ReferenceMetadataPatch, ReferenceTrackDetail } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
+import { ReferenceComparison } from './ReferenceComparison'
 import { ReferenceNotesEditor } from './ReferenceNotesEditor'
+import { ReferencePianoRoll } from './ReferencePianoRoll'
+import { sourceTone, type PianoRollNote } from './pianoRollModel'
 import {
   formatBpm,
   formatChannels,
@@ -82,6 +85,16 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
       setDeleting(false)
     }
   }
+
+  const notes = detail.note_sequence?.notes ?? []
+  const rollNotes: PianoRollNote[] = notes.map((note) => ({
+    id: note.id,
+    midi: note.midi,
+    startSeconds: note.start_seconds,
+    endSeconds: note.end_seconds,
+    tone: sourceTone(note.source),
+  }))
+  const sources = [...new Set(notes.map((note) => note.source))]
 
   return (
     <article className="reference-detail">
@@ -282,12 +295,30 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
             <dd>{formatFileSize(detail.audio.size_bytes)}</dd>
           </div>
         </dl>
-        <audio className="audio-player" controls preload="none" src={referenceAudioUrl(detail.id)}>
-          Seu navegador não oferece reprodução de áudio.
-        </audio>
+        <ReferencePianoRoll
+          key={detail.id}
+          notes={rollNotes}
+          durationSeconds={detail.duration_seconds}
+          audioSrc={referenceAudioUrl(detail.id)}
+          emptyMessage="Esta referência ainda não possui notas. Importe um MIDI ou extraia a melodia para vê-las aqui."
+        />
+        {sources.length > 0 && (
+          <ul className="piano-roll-legend" aria-label="Cores por origem das notas">
+            {sources.map((source) => (
+              <li key={source}>
+                <span
+                  className={`piano-roll-legend__swatch piano-roll-legend__swatch--${source}`}
+                  aria-hidden="true"
+                />
+                {sourceLabel(source)}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <ReferenceNotesEditor detail={detail} onUpdated={onUpdated} />
+      <ReferenceComparison detail={detail} />
     </article>
   )
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  compareReferencePerformance,
   createReference,
   deleteReference,
   deleteReferenceNote,
@@ -171,4 +172,32 @@ test('extrai, atualiza, remove e revisa notas', async () => {
 
 test('monta a URL do áudio da referência com o id codificado', () => {
   assert.equal(referenceAudioUrl('a/b'), 'http://localhost:8000/references/a%2Fb/audio')
+})
+
+test('envia a execução como multipart e parâmetros de comparação', async () => {
+  const original = globalThis.fetch
+  let captured = null
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init }
+    return jsonResponse({ summary: { overall_score: 90 } })
+  }
+
+  try {
+    const audio = new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' })
+    const result = await compareReferencePerformance('track-1', audio, {
+      voice: 2,
+      startSeconds: 1.5,
+    })
+
+    assert.equal(result.summary.overall_score, 90)
+    assert.match(
+      String(captured.url),
+      /\/references\/track-1\/compare\?voice=2&start_seconds=1\.5$/,
+    )
+    assert.equal(captured.init.method, 'POST')
+    assert.ok(captured.init.body instanceof FormData)
+    assert.equal(captured.init.body.get('audio').name, 'execucao.wav')
+  } finally {
+    globalThis.fetch = original
+  }
 })

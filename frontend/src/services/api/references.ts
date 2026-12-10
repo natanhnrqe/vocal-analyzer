@@ -1,3 +1,4 @@
+import type { ComparisonRequestOptions, ComparisonResult } from '../../types/comparison'
 import type {
   ReferenceImportInput,
   ReferenceMetadataPatch,
@@ -12,6 +13,7 @@ import { apiRequest } from './client.ts'
 const REFERENCES_PATH = '/references'
 const IMPORT_TIMEOUT_MS = 120_000
 const EXTRACTION_TIMEOUT_MS = 900_000
+const COMPARISON_TIMEOUT_MS = 180_000
 
 export function listReferences(): Promise<ReferenceTrackList> {
   return apiRequest<ReferenceTrackList>(REFERENCES_PATH)
@@ -107,6 +109,30 @@ export function reviewReferenceNotes(id: string): Promise<ReferenceTrackDetail> 
     `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/review`,
     { method: 'POST' },
   )
+}
+
+export async function compareReferencePerformance(
+  id: string,
+  audio: Blob,
+  options: ComparisonRequestOptions = {},
+): Promise<ComparisonResult> {
+  const query = new URLSearchParams()
+  if (options.voice !== undefined) query.set('voice', String(options.voice))
+  if (options.startSeconds !== undefined) query.set('start_seconds', String(options.startSeconds))
+  const suffix = query.size ? '?' + query.toString() : ''
+  const form = new FormData()
+  form.append('audio', audio, audioName(audio))
+  return apiRequest<ComparisonResult>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/compare${suffix}`,
+    { method: 'POST', body: form },
+    COMPARISON_TIMEOUT_MS,
+  )
+}
+
+function audioName(audio: Blob): string {
+  if (audio instanceof File) return audio.name
+  const extension = audio.type.includes('wav') ? 'wav' : 'audio'
+  return `execucao.${extension}`
 }
 
 function appendOptional(form: FormData, field: string, value: string | number | null | undefined) {

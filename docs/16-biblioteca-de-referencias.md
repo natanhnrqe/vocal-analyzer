@@ -1,9 +1,10 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marcos 2.1, 2.2 e 2.3 — concluídos.** A biblioteca importa áudio, importa MIDI,
-> extrai melodia do áudio, reproduz o arquivo original e permite revisar as notas. Ela
-> ainda **não** reproduz sincronizada com a captura nem compara a voz do usuário; isso
-> pertence aos próximos marcos.
+> **Marcos 2.1 a 2.5 — concluídos.** A biblioteca importa áudio e MIDI, extrai melodia,
+> revisa notas, exibe um **piano roll com playhead sincronizado ao áudio** e **compara uma
+> execução do usuário com a referência**, devolvendo alinhamento, classificação por nota,
+> pontuação e relatório visual. Ela ainda **não** reproduz a referência enquanto captura a
+> voz nem persiste as execuções; isso pertence aos próximos marcos.
 
 ## 1. Objetivo e escopo
 
@@ -16,14 +17,17 @@ combina:
 - um estado explícito de processamento e a origem dos dados.
 
 A biblioteca entrega **importar, listar, consultar, editar metadados, consultar o estado,
-excluir, reproduzir o áudio, importar MIDI, extrair melodia e revisar/editar notas**.
+excluir, reproduzir o áudio em piano roll sincronizado, importar MIDI, extrair melodia,
+revisar/editar notas e comparar uma execução com pontuação e relatório**.
 
 ### Fora do escopo
 
-- Reprodução sincronizada com a captura e alinhamento temporal.
+- Reprodução sincronizada **com a captura** (tocar a referência enquanto grava) e
+  compensação de latência do dispositivo.
 - Separação de voz (Demucs) e remoção de vocais.
-- Comparação, pontuação e treinamento completo.
+- Persistência de execuções, histórico de tentativas e ranking.
 - Adicionar notas manualmente pela interface ou dividir uma nota em duas.
+- Alinhamento por onsets com DTW ou comparação polifônica de vozes simultâneas.
 - Autenticação, multiusuário e servidor remoto.
 
 ## 2. Arquitetura
@@ -34,11 +38,12 @@ armazenamento independentes, casos de uso no serviço e Pydantic apenas na borda
 ```mermaid
 flowchart LR
     UI["React<br/>features/library"] -->|HTTP| API["FastAPI<br/>api/routes/references.py"]
-    API --> SCHEMA["schemas/reference.py<br/>Pydantic"]
+    API --> SCHEMA["schemas/reference.py<br/>schemas/comparison.py<br/>Pydantic"]
     API --> SVC["services/reference_library.py"]
     SVC --> DOMAIN["reference/models.py<br/>dataclasses puras"]
     SVC --> REPO["persistence/reference_repository.py"]
     SVC --> STORE["reference/storage.py"]
+    SVC --> CMP["audio_engine/comparison.py<br/>alinhamento e pontuação"]
     REPO --> DB[("SQLite<br/>data/vocal_analyzer.sqlite3")]
     STORE --> FS[("data/reference_audio/<id>/audio.<fmt>")]
 ```
@@ -49,8 +54,10 @@ flowchart LR
 | `app/persistence/` | Conexão SQLite, migrações e repositório. | `reference`, stdlib |
 | `app/services/reference_library.py` | Casos de uso e consistência banco/arquivo. | domínio, persistência, storage, `audio_engine` |
 | `app/audio_engine/midi_import.py` | Leitura pura de MIDI (notas, BPM, tonalidade e compasso). | `mido` |
-| `app/audio_engine/pitch.py` e `segmentation.py` | Extração de F0 e segmentação usadas na melodia. | Librosa |
-| `app/schemas/reference.py` | Contratos HTTP (`from_domain`). | Pydantic |
+| `app/audio_engine/pitch.py` e `segmentation.py` | Extração de F0 e segmentação usadas na melodia e na execução. | Librosa |
+| `app/audio_engine/comparison.py` | Alinhamento, pareamento, classificação e pontuação puros. | `notes`, `contracts` |
+| `app/schemas/reference.py` | Contratos HTTP da biblioteca (`from_domain`). | Pydantic |
+| `app/schemas/comparison.py` | Contratos HTTP da comparação (`from_domain`). | Pydantic |
 | `app/api/routes/references.py` | Endpoints, upload, streaming e tradução de erros. | FastAPI, serviço |
 
 Regras mantidas:
@@ -254,7 +261,7 @@ A importação reutiliza `app/audio_engine/audio.py`:
 ## 6. API HTTP
 
 Prefixo: `/references`. Os contratos Pydantic ficam em `app/schemas/reference.py` e
-traduzem o domínio com `from_domain`.
+`app/schemas/comparison.py`, e traduzem o domínio com `from_domain`.
 
 | Método | Rota | Uso |
 | --- | --- | --- |
@@ -270,6 +277,7 @@ traduzem o domínio com `from_domain`.
 | `PATCH` | `/references/{id}/notes/{note_id}` | Atualiza MIDI, início, fim, confiança ou voz de uma nota. |
 | `DELETE` | `/references/{id}/notes/{note_id}` | Remove uma nota da sequência. |
 | `POST` | `/references/{id}/notes/review` | Marca a sequência como revisada e conclui o processamento. |
+| `POST` | `/references/{id}/compare` | Compara uma execução (multipart `audio`) com as notas esperadas. |
 | `GET` | `/references/{id}/audio` | Reproduz o áudio original com suporte a `Range`. |
 | `DELETE` | `/references/{id}` | Exclui a referência e o áudio associado (204). |
 
@@ -323,7 +331,77 @@ formato detectado, `Content-Disposition: inline` e suporte a requisições parci
 arquivo é localizado pela chave interna. Se o arquivo sumiu, a resposta é
 `404 reference_audio_not_found`.
 
-### 6.6 Erros
+### 6.6 Comparação de execução
+
+`POST /references/{id}/compare` recebe o áudio da execução em `multipart/form-data`
+(campo `audio`) e dois parâmetros de consulta opcionais:
+
+| Parâmetro | Efeito |
+| --- | --- |
+| `voice` (inteiro `>= 0`) | Restringe a comparação a uma voz da referência; sem ele, todas as notas são usadas. |
+| `start_seconds` (float `>= 0`) | Informa em que instante da referência a execução começa. Sem ele, o deslocamento é estimado. |
+
+A execução é decodificada em memória (até **120 s**, configurável por
+`VA_REFERENCE_COMPARISON_MAX_DURATION_SECONDS`, mantendo o limite de 64 MiB do upload) e
+passa pelo **mesmo pYIN + segmentação** usados na extração de melodia. Nada é persistido:
+a comparação é um cálculo síncrono que devolve o resultado e descarta o áudio. Se a
+referência não tiver notas, a resposta é `404 reference_notes_not_found`; se a execução
+não tiver nota estável, `422 comparison_no_notes`.
+
+O resultado (`ComparisonResultModel`) traz:
+
+- `alignment_offset_seconds` e `alignment_confidence` do alinhamento global;
+- `reference_notes`: apenas as notas da referência que caem no trecho executado, já
+  filtradas pela voz;
+- `user_notes`: notas detectadas na execução, **já deslocadas para a linha do tempo da
+  referência**, com `cents` e `confidence`;
+- `assessments`: uma avaliação por nota de referência (ou por nota extra), com veredito,
+  desvio em cents, desvio de ataque, razão de duração e os escores parciais;
+- `summary`: contagens por veredito, pontuação geral (0–100), acurácias de afinação,
+  tempo e duração, desvio médio absoluto em cents;
+- `config`: as tolerâncias efetivamente usadas, para o relatório ser interpretável;
+- `algorithm` (pYIN e parâmetros) e `warnings`.
+
+#### Algoritmo (`app/audio_engine/comparison.py`)
+
+O módulo é puro e testado com sequências sintéticas: recebe `ComparableNote` dos dois
+lados e devolve `ComparisonResult`, sem HTTP, Librosa ou banco.
+
+1. **Alinhamento global.** Candidatos são os deslocamentos `início_execução −
+   início_referência` entre pares de notas (amostra limitada a 200 notas por lado e 24
+   notas para gerar candidatos, deslocamento máximo de 30 s). Cada candidato é pontuado
+   pela fração de notas de referência com uma nota executada próxima no tempo e de altura
+   compatível (mesma altura/semitom vizinho = 1; múltiplos de oitava = 0,45; demais =
+   0,05). Empates preferem o deslocamento de menor magnitude. Não há DTW nem alinhamento
+   por onsets: é **um único deslocamento constante** para todo o trecho.
+2. **Janela avaliada.** Só entram notas de referência que tocam o trecho executado (com a
+   margem de `match_window_seconds`). Um trecho curto não é penalizado pelo restante da
+   música.
+3. **Pareamento monofônico.** Pares dentro de `match_window_seconds` (0,6 s) são ordenados
+   por custo (`distância_de_ataque/janela + 0,35 × distância_de_altura`) e casados de forma
+   gulosa, um a um. Referências sem par viram `missed`; execuções sem par viram `extra`.
+4. **Veredito por nota.** A altura efetiva é `midi + cents/100`. O desvio
+   `cents_offset = (altura_execução − altura_referência) × 100` é classificado assim:
+
+   | Veredito | Condição |
+   | --- | --- |
+   | `correct` | `abs(cents) <= 50` |
+   | `octave` | múltiplo inteiro de oitava com resto `<= 50` cents |
+   | `wrong_note` | `abs(cents) > 250` |
+   | `sharp` / `flat` | demais casos, pelo sinal do desvio |
+   | `missed` / `extra` | ausência de par na referência ou na execução |
+
+5. **Escores.** Para cada nota casada:
+   `pitch_score = 1 − 0,5·|cents|/50` quando correta, decaindo até zero em 250 cents para
+   desafinações; `timing_score = 1 − |Δataque|/0,25 s`; `duration_score = 1 − |razão − 1|/0,5`.
+   Todos são limitados a `[0, 1]`. A nota vale `0,6·afinação + 0,2·tempo + 0,2·duração` e a
+   pontuação geral é `100 × Σ escores / (notas avaliadas + notas extras)`. Notas faltantes
+   e extras valem zero e entram no denominador. `pitch_accuracy` é a fração de notas
+   corretas; `timing_accuracy` e `duration_accuracy` são as médias dos escores das notas
+   casadas. Os pesos e tolerâncias são fixos e devolvidos em `config`, então o resultado é
+   **determinístico e reproduzível** para a mesma análise.
+
+### 6.7 Erros
 
 O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 
@@ -338,12 +416,15 @@ O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 | Arquivo acima do tamanho/duração | 413 | `audio_too_large`, `audio_too_long`, `midi_too_large` |
 | Extração sem notas estáveis | 422 | `reference_extraction_empty` |
 | Falha interna na extração | 500 | `reference_extraction_failed` |
+| Execução sem notas estáveis ou voz sem notas | 422 | `comparison_no_notes` |
+| Nenhuma nota de referência no trecho executado | 422 | `comparison_no_reference_notes_in_range` |
+| Falha interna na comparação | 500 | `reference_comparison_failed` |
 | Falha de escrita/remoção do arquivo | 500 | `reference_storage_error` |
 | Corpo/formato inválido | 422 | `validation_error` |
 
 Erros de domínio são traduzidos na rota; o domínio não conhece HTTP.
 
-### 6.7 Configuração
+### 6.8 Configuração
 
 | Variável | Padrão | Efeito |
 | --- | --- | --- |
@@ -351,6 +432,7 @@ Erros de domínio são traduzidos na rota; o domínio não conhece HTTP.
 | `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` | Diretório gerenciado do áudio. |
 | `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` (64 MiB) | Tamanho máximo do upload. |
 | `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` | Duração máxima. |
+| `VA_REFERENCE_COMPARISON_MAX_DURATION_SECONDS` | `120` | Duração máxima da execução comparada. |
 
 `backend/data/` está no `.gitignore`: os dados são locais e não entram no repositório.
 
@@ -365,12 +447,17 @@ frontend/src/
 │   ├── LibraryPage.tsx        # orquestra lista, detalhe e importação
 │   ├── ReferenceList.tsx      # lista com estado e arquivo
 │   ├── ReferenceImportForm.tsx# upload + metadados + validação local
-│   ├── ReferenceDetail.tsx    # metadados, player, notas e exclusão
+│   ├── ReferenceDetail.tsx    # metadados, piano roll, notas e exclusão
 │   ├── ReferenceNotesEditor.tsx# MIDI, extração, edição e revisão
+│   ├── ReferencePianoRoll.tsx # Canvas 2D, player, zoom, scroll e playhead
+│   ├── ReferenceComparison.tsx# captura/upload da voz e relatório da comparação
+│   ├── pianoRollModel.ts      # geometria, ticks, zoom e cores (funções puras)
+│   ├── comparisonFormat.ts    # vereditos, formatação e sobreposição de notas
 │   ├── referenceFormat.ts     # funções puras (formatação/validação)
 │   └── LibraryPage.css        # identidade visual reaproveitada
-├── services/api/references.ts # cliente HTTP tipado
-├── types/reference.ts         # espelho dos contratos Pydantic
+├── services/api/references.ts # cliente HTTP tipado (inclui /compare)
+├── types/reference.ts         # espelho dos contratos Pydantic da biblioteca
+├── types/comparison.ts        # espelho dos contratos Pydantic da comparação
 └── utils/errors.ts            # mensagem exibível de falhas
 ```
 
@@ -380,12 +467,23 @@ Funcionalidades:
   origem e nome do arquivo.
 - **Importar** áudio com título pré-preenchido a partir do nome do arquivo, artista e
   metadados opcionais; erros de validação aparecem no formulário.
-- **Reproduzir** o áudio original no detalhe com o player nativo do navegador.
+- **Ver o piano roll da referência** com as notas coloridas por origem (MIDI, extração,
+  manual ou externa), teclado lateral e linhas de oitava.
+- **Reproduzir sincronizado**: o playhead acompanha `audio.currentTime` por
+  `requestAnimationFrame`, a janela recentraliza quando a reprodução se aproxima da borda
+  e um clique no gráfico posiciona o áudio naquele instante. Há zoom (4 s a "Tudo") e um
+  controle deslizante de posição; o desenho usa `devicePixelRatio` e `ResizeObserver`.
 - **Importar MIDI** pelo seletor de arquivo; a sequência anterior é substituída.
 - **Extrair melodia** do áudio com confirmação explícita, avisando que a análise pode
   demorar e substitui as notas atuais.
 - **Editar** nota (MIDI, início, fim e confiança), **remover** nota e **marcar a sequência
   como revisada**.
+- **Comparar a execução**: gravação pelo microfone (reutiliza `useMicrophone`) ou importação
+  de arquivo com a mesma validação do laboratório, escolha opcional da voz e do instante
+  inicial. O relatório mostra pontuação geral, acurácias de afinação/tempo/duração, desvio
+  médio, confiança do alinhamento, contagens por veredito, avisos e uma tabela por nota.
+- **Ver o mapa da comparação** no mesmo piano roll: referência em roxo ao fundo, execução
+  colorida pelo veredito e notas faltantes tracejadas.
 - **Ver detalhes** de áudio (formato, taxa, canais, tamanho) e da sequência de notas,
   com origem, método, validação e confiança.
 - **Editar** título/artista e demais metadados, refletindo a mudança na lista.
@@ -393,8 +491,9 @@ Funcionalidades:
   removido.
 
 O cliente HTTP reutiliza `apiRequest` (base URL, timeout, `ApiError`, envelope de erro) e
-envia importações como `FormData`, sem definir `Content-Type` manualmente. A URL do player
-usa a mesma base configurada (`VITE_API_BASE_URL`).
+envia importações e execuções como `FormData`, sem definir `Content-Type` manualmente. A
+comparação usa timeout de 180 s. A URL do player usa a mesma base configurada
+(`VITE_API_BASE_URL`).
 
 ## 8. Testes
 
@@ -408,6 +507,8 @@ usa a mesma base configurada (`VITE_API_BASE_URL`).
 | `tests/test_reference_api.py` | Fluxo completo, listagem, edição, exclusão, áudio no diretório gerenciado, validação de conteúdo, limites, erros e notas. |
 | `tests/test_reference_notes_api.py` | Importação MIDI, metadados preenchidos, extração de melodia, streaming do áudio, edição/remoção/revisão e erros. |
 | `tests/test_midi_import.py` | Leitura de MIDI, andamento, notas simultâneas/repetidas, percussão, notas sem fim e limites. |
+| `tests/test_comparison.py` | Vereditos (correta, aguda, grave, oitava, nota errada, faltante, extra), alinhamento global, escores de tempo/duração, validações. |
+| `tests/test_reference_compare_api.py` | Comparação HTTP de execução correspondente, áudio vazio, silêncio, referência sem notas, voz sem notas e `start_seconds`. |
 
 A fixture `client` usa `tmp_path` para banco e áudio, sem tocar `backend/data`.
 
@@ -416,7 +517,10 @@ A fixture `client` usa `tmp_path` para banco e áudio, sem tocar `backend/data`.
 `tests/referenceFormat.test.mjs` cobre formatação, rótulos, validação de título e BPM,
 derivação do título e resumo de notas. `tests/referenceApi.test.mjs` cobre multipart de
 áudio e MIDI, JSON de atualização, listagem, consulta, exclusão, extração, edição de notas,
-revisão e URL do player com `fetch` simulado.
+revisão, comparação (multipart + query) e URL do player com `fetch` simulado.
+`tests/referencePianoRoll.test.mjs` cobre a faixa vertical, marcas de tempo, limites de
+janela, recentralização do playhead, opções de zoom, cores por origem, filtragem de notas
+visíveis, formatação e a sobreposição da comparação.
 
 ### Comandos
 
@@ -443,7 +547,19 @@ pnpm build
   coincidem.
 - Não é possível adicionar ou dividir notas pela interface; é preciso reimportar MIDI,
   reextrair ou editar as notas existentes.
-- A reprodução é simples (player nativo), sem sincronização com a captura ou comparação.
+- A reprodução sincroniza o **playhead** com o áudio, mas ainda não toca a referência
+  enquanto grava a voz: a comparação é feita **depois** da captura, offline.
+- O alinhamento é **um deslocamento global**, não um alinhamento elástico por onsets/DTW.
+  Se o cantor acelerar, atrasar no meio do trecho ou pular compassos, o pareamento
+  piora. Em caso de dúvida, informe `start_seconds` para fixar o início.
+- A comparação é **monofônica**: cada nota casa com no máximo uma nota do outro lado.
+  Referências polifônicas são avaliadas nota a nota, mas a execução precisa ser melódica;
+  selecione a voz quando a sequência tiver mais de uma.
+- A pontuação depende da qualidade do pYIN/segmentação na execução: voz com acompanhamento,
+  ruído ou oitavas erradas geram vereditos equivocados. Ela **não** é uma medida calibrada
+  de afinação absoluta nem de musicalidade.
+- A comparação é síncrona (até 120 s de áudio) e **não é persistida**: recarregar a página
+  perde o relatório.
 - A API é local e **sem autenticação**: qualquer cliente com acesso à porta pode ler,
   importar e excluir. Não expor publicamente.
 - O SQLite é local e adequado a um único usuário/processo; não há concorrência
@@ -458,15 +574,19 @@ pnpm build
 - A interface não tem testes de DOM (o projeto não possui biblioteca de testes de
   componentes); só as funções puras e o cliente HTTP são testados.
 
-## 10. Próximos passos (Marco 2.4+)
+## 10. Próximos passos (Marco 2.6+)
 
-1. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
-2. **Reprodução sincronizada com a captura** e compensação de latência.
-3. **Alinhamento temporal** entre a execução e a referência.
-4. **Comparação de afinação, oitava, duração e timing**, com classificação de erros.
-5. **Pontuação determinística e relatório visual** no piano roll.
-6. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
+1. **Reprodução sincronizada com a captura** e compensação de latência do dispositivo, para
+   treinar cantando junto com a referência.
+2. **Alinhamento elástico** (onsets + DTW) no lugar do deslocamento global, tolerando
+   mudanças de andamento do cantor.
+3. **Persistência das execuções** com histórico, evolução da pontuação e comparação entre
+   tentativas — exige novas tabelas e uma decisão de retenção de áudio.
+4. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
+5. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
    progresso/cancelamento.
+6. **Avaliação de Demucs** para isolar vocais, mantendo referências pré-analisadas como
+   caminho padrão.
 
 O modelo já suporta notas repetidas, múltiplas vozes, origem por nota e versionamento de
 schema, evitando migrações estruturais nessas etapas.
@@ -476,9 +596,10 @@ schema, evitando migrações estruturais nessas etapas.
 1. Inicie o backend e o frontend conforme o README.
 2. Abra `http://localhost:5173/#library`.
 3. Importe um WAV/MP3 curto; confirme a mensagem de duração/formato e o cartão na lista.
-4. Reproduza o áudio no player do detalhe.
+4. Reproduza o áudio no player do detalhe e confira o playhead percorrendo o piano roll;
+   use o zoom, arraste o trecho visível e clique no gráfico para mudar a posição.
 5. Importe um MIDI com algumas notas e confira a tabela, o BPM/tonalidade preenchidos e o
-   estado “Revisão necessária”.
+   estado “Revisão necessária”. As notas devem aparecer no piano roll em azul (MIDI).
 6. Edite uma nota (MIDI, início, fim ou confiança), remova outra e marque a sequência como
    revisada; o estado deve virar “Concluída”.
 7. Em outra referência, use **Extrair melodia do áudio** e confirme que as notas aparecem
@@ -487,6 +608,10 @@ schema, evitando migrações estruturais nessas etapas.
 9. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
    o nome enviado não virou caminho.
 10. Reinicie o backend e recarregue a página: a referência e as notas devem continuar lá.
-11. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
-12. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
-    MIDI, extração, notas, revisão e status.
+11. Em **Comparar sua execução**, grave um trecho curto cantando as notas da referência (ou
+    importe um WAV) e clique em **Comparar execução**. Confira a pontuação, o mapa com as
+    notas coloridas por veredito e a tabela por nota. Cante uma oitava acima de propósito e
+    confirme o veredito “Oitava”.
+12. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
+13. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
+    MIDI, extração, notas, revisão, comparação e status.

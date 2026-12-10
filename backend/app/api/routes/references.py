@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -13,6 +13,7 @@ from app.audio_engine.midi_import import MAX_MIDI_BYTES
 from app.core.errors import AppError
 from app.reference.errors import (
     ReferenceAudioError,
+    ReferenceComparisonError,
     ReferenceError,
     ReferenceExtractionError,
     ReferenceMidiError,
@@ -22,6 +23,7 @@ from app.reference.errors import (
     ReferenceStorageError,
     ReferenceValidationError,
 )
+from app.schemas.comparison import ComparisonResultModel
 from app.schemas.reference import (
     ReferenceMetadataUpdate,
     ReferenceNoteSequenceModel,
@@ -61,6 +63,9 @@ def _to_app_error(error: ReferenceError) -> AppError:
         status_code = 404 if error.code == "reference_audio_not_found" else 422
         if error.code == "reference_extraction_failed":
             status_code = 500
+        return AppError(error.message, code=error.code, status_code=status_code)
+    if isinstance(error, ReferenceComparisonError):
+        status_code = 422 if error.code.startswith("comparison_") else 500
         return AppError(error.message, code=error.code, status_code=status_code)
     if isinstance(error, ReferenceAudioError):
         status_code = 413 if error.code in {"audio_too_large", "audio_too_long"} else 400
@@ -255,6 +260,43 @@ async def extract_reference_notes(track_id: str, service: Service) -> ReferenceT
     except ReferenceError as error:
         raise _to_app_error(error) from error
     return ReferenceTrackDetailModel.from_domain(track)
+
+
+@router.post(
+    "/{track_id}/compare",
+    response_model=ComparisonResultModel,
+    summary="Compara uma execução enviada com as notas esperadas",
+)
+async def compare_reference_performance(
+    track_id: str,
+    audio: Annotated[UploadFile, File(description="Áudio da execução do usuário.")],
+    service: Service,
+    voice: Annotated[int | None, Query(ge=0, description="Voz da referência a comparar.")] = None,
+    start_seconds: Annotated[
+        float | None,
+        Query(
+            ge=0,
+            description=(
+                "Instante da referência em que a execução começa. Quando omitido, "
+                "o alinhamento é estimado."
+            ),
+        ),
+    ] = None,
+) -> ComparisonResultModel:
+    data = await audio.read(service.max_audio_bytes + 1)
+    try:
+        result = await run_in_threadpool(
+            service.compare_performance,
+            track_id,
+            data,
+            voice=voice,
+            start_seconds=start_seconds,
+        )
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    finally:
+        await audio.close()
+    return ComparisonResultModel.from_domain(result, service.comparison_config)
 
 
 @router.patch(

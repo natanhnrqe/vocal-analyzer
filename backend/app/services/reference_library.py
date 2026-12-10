@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 
 from app.audio_engine.audio import (
@@ -27,6 +28,12 @@ from app.audio_engine.audio import (
     AudioLoadError,
     load_audio,
     probe_audio,
+)
+from app.audio_engine.comparison import (
+    ComparableNote,
+    ComparisonConfig,
+    ComparisonResult,
+    compare_notes,
 )
 from app.audio_engine.midi_import import (
     MAX_MIDI_BYTES,
@@ -37,6 +44,7 @@ from app.audio_engine.pitch import analyze_pitch
 from app.persistence.reference_repository import SqliteReferenceRepository
 from app.reference.errors import (
     ReferenceAudioError,
+    ReferenceComparisonError,
     ReferenceExtractionError,
     ReferenceMidiError,
     ReferenceNoteNotFound,
@@ -75,15 +83,21 @@ class ReferenceLibraryService:
         *,
         max_audio_bytes: int,
         max_duration_seconds: float,
+        comparison_max_duration_seconds: float = 120.0,
+        comparison_config: ComparisonConfig | None = None,
     ) -> None:
         if max_audio_bytes <= 0:
             raise ValueError("max_audio_bytes deve ser positivo.")
         if max_duration_seconds <= 0:
             raise ValueError("max_duration_seconds deve ser positivo.")
+        if comparison_max_duration_seconds <= 0:
+            raise ValueError("comparison_max_duration_seconds deve ser positivo.")
         self._repository = repository
         self._storage = storage
         self.max_audio_bytes = max_audio_bytes
         self.max_duration_seconds = max_duration_seconds
+        self.comparison_max_duration_seconds = comparison_max_duration_seconds
+        self.comparison_config = comparison_config or ComparisonConfig()
 
     def list_tracks(self) -> list[ReferenceTrack]:
         return self._repository.list()
@@ -227,6 +241,119 @@ class ReferenceLibraryService:
             raise ReferenceExtractionError(
                 "Não foi possível extrair a melodia do áudio."
             ) from error
+
+    def compare_performance(
+        self,
+        track_id: str,
+        data: bytes,
+        *,
+        voice: int | None = None,
+        start_seconds: float | None = None,
+    ) -> ComparisonResult:
+        """Compara uma execução enviada pelo usuário com as notas esperadas.
+
+        A execução passa pelo mesmo pYIN/segmentação da extração. O trecho da
+        referência é delimitado pelas notas detectadas (ou por
+        ``start_seconds``), então uma gravação curta não é penalizada pelas
+        notas restantes da música.
+        """
+        track = self.get_track(track_id)
+        sequence = track.note_sequence
+        if sequence is None or sequence.is_empty:
+            raise ReferenceNotesNotFound("Esta referência ainda não possui notas.")
+
+        if voice is not None:
+            if isinstance(voice, bool) or not isinstance(voice, int) or voice < 0:
+                raise ReferenceValidationError("voice deve ser um inteiro não negativo.")
+            reference_notes = tuple(note for note in sequence.notes if note.voice == voice)
+        else:
+            reference_notes = sequence.notes
+        if not reference_notes:
+            raise ReferenceComparisonError(
+                "A voz selecionada não possui notas.",
+                code="comparison_no_notes",
+            )
+
+        if start_seconds is not None and (
+            isinstance(start_seconds, bool)
+            or not isinstance(start_seconds, (int, float))
+            or not start_seconds >= 0
+        ):
+            raise ReferenceValidationError("start_seconds deve ser não negativo.")
+
+        if not data:
+            raise ReferenceAudioError("O arquivo de áudio está vazio.", code="empty_audio")
+        if len(data) > self.max_audio_bytes:
+            raise ReferenceAudioError(
+                "O arquivo de áudio excede o limite permitido.",
+                code="audio_too_large",
+            )
+
+        try:
+            loaded = load_audio(
+                BytesIO(data),
+                DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
+                max_duration_seconds=self.comparison_max_duration_seconds,
+            )
+        except AudioDurationError as error:
+            raise ReferenceAudioError(str(error), code="audio_too_long") from error
+        except AudioLoadError as error:
+            raise ReferenceAudioError(str(error), code="invalid_reference_audio") from error
+
+        try:
+            analyzed = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
+        except (ValueError, OverflowError) as error:
+            raise ReferenceComparisonError(
+                "Não foi possível analisar a execução.",
+                code="reference_comparison_failed",
+            ) from error
+
+        if not analyzed.notes:
+            raise ReferenceComparisonError(
+                "Nenhuma nota estável foi detectada na execução.",
+                code="comparison_no_notes",
+            )
+
+        reference_comparable = tuple(
+            ComparableNote(
+                id=note.id,
+                midi_note=note.midi_note,
+                start_seconds=note.start_seconds,
+                end_seconds=note.end_seconds,
+                confidence=note.confidence,
+            )
+            for note in reference_notes
+        )
+        user_comparable = tuple(
+            ComparableNote(
+                id=f"user-{index}",
+                midi_note=note.midi,
+                start_seconds=note.start_seconds,
+                end_seconds=note.end_seconds,
+                cents=note.cents,
+                confidence=note.confidence,
+            )
+            for index, note in enumerate(analyzed.notes)
+        )
+
+        try:
+            result = compare_notes(
+                reference_comparable,
+                user_comparable,
+                offset_seconds=None if start_seconds is None else -start_seconds,
+                config=self.comparison_config,
+            )
+        except ValueError as error:
+            raise ReferenceComparisonError(
+                str(error),
+                code="comparison_no_reference_notes_in_range",
+            ) from error
+
+        return replace(
+            result,
+            algorithm=analyzed.algorithm,
+            warnings=tuple(analyzed.warnings) + result.warnings,
+        )
 
     def update_note(
         self, track_id: str, note_id: str, changes: Mapping[str, object]

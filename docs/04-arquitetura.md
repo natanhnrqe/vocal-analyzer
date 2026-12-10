@@ -86,6 +86,7 @@ backend/app/
 ├── services/             # Casos de uso (análise e biblioteca)
 ├── audio_engine/         # DSP e teoria musical (sem HTTP)
 │   ├── audio.py          # Decodificação, formato e probe
+│   ├── comparison.py     # Alinhamento, vereditos e pontuação da execução
 │   ├── contracts.py      # PitchFrame, NoteEvent, AnalysisResult (dataclasses)
 │   ├── metrics.py        # Erros em Hz/cents, vozeamento, erro de oitava
 │   ├── midi_export.py    # Notas segmentadas → arquivo MIDI padrão
@@ -123,6 +124,11 @@ Pydantic (`app/schemas/analysis.py`) repetem as validações na borda e não sã
 motor. A segmentação vive em `app/audio_engine/segmentation.py`, é pura e preenche
 `AnalysisResult.notes` sem alterar o contorno original; os parâmetros efetivos são
 registrados em `algorithm.parameters` com o prefixo `segmentation_`.
+
+A comparação entre execução e referência vive em `app/audio_engine/comparison.py`, também
+pura: `ComparableNote`, `ComparisonConfig`, `NoteAssessment` e `ComparisonResult` são
+dataclasses, e os schemas de `app/schemas/comparison.py` só convertem o resultado para
+JSON. O alinhamento, os vereditos e os pesos da pontuação estão descritos no documento 16.
 
 ## 5. Comunicação frontend ↔ backend
 
@@ -172,8 +178,9 @@ Toda chamada passa por `apiRequest` (JSON) ou `apiDownload` (binário), que:
 
 Códigos atuais: `http_error`, `validation_error`, `internal_error`,
 `reference_not_found`, `reference_notes_not_found`, `invalid_reference`,
-`empty_audio`, `invalid_reference_audio`, `audio_too_large`, `audio_too_long` e
-`reference_storage_error`. Novos códigos devem ser estáveis e documentados.
+`empty_audio`, `invalid_reference_audio`, `audio_too_large`, `audio_too_long`,
+`reference_storage_error`, `comparison_no_notes`, `comparison_no_reference_notes_in_range`
+e `reference_comparison_failed`. Novos códigos devem ser estáveis e documentados.
 
 ### 5.4 Endpoints implementados
 
@@ -199,6 +206,7 @@ Códigos atuais: `http_error`, `validation_error`, `internal_error`,
 | PATCH | `/references/{id}/notes/{note_id}` | Atualiza uma nota esperada. |
 | DELETE | `/references/{id}/notes/{note_id}` | Remove uma nota esperada. |
 | POST | `/references/{id}/notes/review` | Marca a sequência como revisada. |
+| POST | `/references/{id}/compare` | Compara uma execução com as notas e devolve a pontuação. |
 | GET | `/references/{id}/audio` | Reproduz o áudio armazenado (com suporte a range). |
 | DELETE | `/references/{id}` | Exclui a referência e o áudio associado. |
 
@@ -213,7 +221,8 @@ Planejados, **ainda inexistentes**:
 
 Esses contratos só devem ser implementados junto com o fluxo assíncrono. A exportação MIDI
 atual é síncrona e parte das notas já presentes no frontend; a biblioteca já importa MIDI,
-extrai melodia do áudio armazenado e permite revisar as notas.
+extrai melodia do áudio armazenado, permite revisar as notas e compara uma execução de
+forma síncrona e não persistida.
 
 ## 6. Fluxo de gravação ao vivo
 
@@ -326,6 +335,7 @@ O diretório `desktop/` contém apenas a documentação dessa etapa futura.
 | `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` | Diretório gerenciado dos áudios. |
 | `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` | Tamanho máximo do upload. |
 | `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` | Duração máxima do áudio. |
+| `VA_REFERENCE_COMPARISON_MAX_DURATION_SECONDS` | `120` | Duração máxima da execução comparada. |
 
 As configurações são carregadas por `pydantic-settings` e armazenadas em
 `app.state.settings`, garantindo isolamento entre instâncias e testes.

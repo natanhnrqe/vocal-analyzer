@@ -51,6 +51,7 @@ As variáveis de ambiente usam o prefixo `VA_` e podem ser definidas em
 | `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` | Diretório gerenciado dos áudios. |
 | `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` | Tamanho máximo do upload (64 MiB). |
 | `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` | Duração máxima do áudio. |
+| `VA_REFERENCE_COMPARISON_MAX_DURATION_SECONDS` | `120` | Duração máxima da execução comparada. |
 
 ## Estrutura
 
@@ -146,6 +147,13 @@ limite de 2 MiB) ou extraídas do áudio com `POST /references/{id}/notes/extrac
 o mesmo pYIN/segmentação do laboratório. `PATCH/DELETE /references/{id}/notes/{note_id}`
 editam ou removem uma nota e `POST /references/{id}/notes/review` marca a sequência como
 revisada. `GET /references/{id}/audio` serve o arquivo original com suporte a `Range`.
+
+`POST /references/{id}/compare` recebe a execução do usuário em `multipart/form-data`
+(campo `audio`, até 120 s) e os parâmetros opcionais `voice` e `start_seconds`. O serviço
+reutiliza o pYIN + segmentação, alinha o trecho por um deslocamento global e devolve as
+notas alinhadas, os vereditos por nota (`correct`, `sharp`, `flat`, `octave`, `wrong_note`,
+`missed`, `extra`), a pontuação (afinação 60%, tempo 20%, duração 20%) e as tolerâncias
+usadas. A comparação é síncrona e **não persiste** a execução nem a pontuação.
 
 O formato do áudio é detectado pelo conteúdo (WAV, MP3, FLAC, OGG, M4A/AAC), com limite
 padrão de 64 MiB e 600 s. O binário fica em `data/reference_audio/<id>/audio.<formato>`;

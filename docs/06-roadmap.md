@@ -169,6 +169,39 @@ Critérios verificados nesta etapa:
 - [x] Reproduzir o áudio armazenado na interface.
 - [x] Editar, remover e revisar notas antes do treino.
 
+### Marco 2.4 — Piano roll da referência com reprodução sincronizada (concluído)
+
+- `ReferencePianoRoll.tsx` desenha as notas esperadas em Canvas 2D com teclado lateral,
+  linhas de oitava, marcas de tempo e cores por origem (`pianoRollModel.ts` concentra a
+  geometria pura).
+- O playhead segue `audio.currentTime` por `requestAnimationFrame`; a janela recentraliza
+  quando a reprodução se aproxima da borda, sem tremer a cada frame.
+- Zoom de 4 s a “Tudo”, controle deslizante de posição e clique no gráfico para posicionar o
+  áudio. Redimensionamento por `ResizeObserver` e desenho em `devicePixelRatio`.
+
+### Marco 2.5 — Comparação e pontuação da execução (concluído)
+
+- `app/audio_engine/comparison.py` é puro: estima um deslocamento global, parea notas de
+  forma monofônica, classifica `correct`, `sharp`, `flat`, `octave`, `wrong_note`, `missed`
+  e `extra`, e calcula escores de afinação (60%), tempo (20%) e duração (20%).
+- `POST /references/{id}/compare` recebe a execução (multipart, até 120 s), reutiliza o
+  pYIN + segmentação e devolve notas alinhadas, avaliações, resumo, tolerâncias usadas e
+  avisos. Nada é persistido.
+- `ReferenceComparison.tsx` grava ou importa a voz, chama a comparação e mostra pontuação,
+  contagens por veredito, avisos, tabela por nota e o mapa com referência ao fundo e
+  execução colorida pelo veredito.
+- O alinhamento é um **deslocamento global simples**, não DTW: mudanças de andamento do
+  cantor ainda degradam o resultado (limitação documentada no documento 16).
+
+Critérios verificados nesta etapa:
+
+- [x] Piano roll da referência com playhead sincronizado ao áudio.
+- [x] Comparação identifica acertos, desafinações e erros de oitava.
+- [x] Erro de 12 semitons é classificado como oitava, não como desafinação genérica.
+- [x] Relatório mostra acertos e erros no piano roll.
+- [x] Pontuação determinística e documentada.
+- [x] Testes cobrem comparação, pontuação e classificação de erros.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -186,6 +219,10 @@ Critérios verificados nesta etapa:
 | T2.11 | Avaliar Demucs para separação de vocais. | T2.2 |
 | T2.12 | Integrar separação automática, se aprovada. | T2.11 |
 
+**Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5. T2.5 está parcial: o
+alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12 continuam
+pendentes por decisão de escopo (sem Demucs nesta fase).
+
 ### Dependências
 
 - Marco 1 estável.
@@ -196,13 +233,14 @@ Critérios verificados nesta etapa:
 
 - [x] Biblioteca local permite importar, editar e excluir referências com áudio.
 - [ ] Catálogo lista músicas e permite escolher tonalidade.
-- [ ] Referência toca sincronizada com a captura.
-- [ ] Comparação identifica acertos, desafinações e erros de oitava.
-- [ ] Erro de 12 semitons é classificado como oitava, não como desafinação genérica.
-- [ ] Relatório mostra acertos e erros no piano roll.
-- [ ] Pontuação é determinística e documentada.
-- [ ] Fluxo funciona com referências pré-analisadas, sem Demucs.
-- [ ] Testes cobrem comparação, pontuação e classificação de erros.
+- [ ] Referência toca sincronizada com a captura (hoje o playhead segue o áudio; a captura é
+  feita separadamente, antes da comparação).
+- [x] Comparação identifica acertos, desafinações e erros de oitava.
+- [x] Erro de 12 semitons é classificado como oitava, não como desafinação genérica.
+- [x] Relatório mostra acertos e erros no piano roll.
+- [x] Pontuação é determinística e documentada.
+- [x] Fluxo funciona com referências pré-analisadas, sem Demucs.
+- [x] Testes cobrem comparação, pontuação e classificação de erros.
 
 ### Riscos
 

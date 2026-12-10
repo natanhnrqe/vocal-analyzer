@@ -39,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         storage=LocalReferenceAudioStorage(settings.reference_audio_dir),
         max_audio_bytes=settings.reference_max_audio_bytes,
         max_duration_seconds=settings.reference_max_duration_seconds,
+        comparison_max_duration_seconds=settings.reference_comparison_max_duration_seconds,
     )
 
     application.add_middleware(

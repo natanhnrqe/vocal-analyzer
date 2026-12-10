@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     reference_audio_dir: Path = Path("data/reference_audio")
     reference_max_audio_bytes: int = 64 * 1024 * 1024
     reference_max_duration_seconds: float = 600.0
+    reference_comparison_max_duration_seconds: float = 120.0
 
 
 @lru_cache

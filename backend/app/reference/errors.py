@@ -56,3 +56,12 @@ class ReferenceExtractionError(ReferenceError):
         super().__init__(message)
         self.message = message
         self.code = code
+
+
+class ReferenceComparisonError(ReferenceError):
+    """Falha ao comparar uma execução com as notas da referência."""
+
+    def __init__(self, message: str, *, code: str = "reference_comparison_failed") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code

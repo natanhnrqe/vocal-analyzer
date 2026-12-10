@@ -1,8 +1,8 @@
 # 07 — Modelo de dados
 
-> **Parcialmente implementado.** Os Marcos 2.1–2.3 implementaram o modelo e o SQLite da
+> **Parcialmente implementado.** Os Marcos 2.1–2.5 implementaram o modelo e o SQLite da
 > **biblioteca de músicas de referência**, incluindo importação de MIDI, extração de
-> melodia e revisão de notas (ver
+> melodia, revisão de notas e comparação de execuções (ver
 > [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md)). As demais
 > entidades deste documento (usuários, projetos, análises e edições) continuam como
 > proposta para os próximos marcos.
@@ -19,7 +19,7 @@
   reproduzível.
 - **Exclusão explícita:** áudio pode ter retenção e remoção definidas (privacidade).
 
-### 1.1 Modelo implementado nos Marcos 2.1–2.3
+### 1.1 Modelo implementado nos Marcos 2.1–2.5
 
 A biblioteca usa SQLite local (ADR-012), com quatro tabelas e domínio puro:
 
@@ -39,6 +39,13 @@ usuários, projetos, análises de execução nem edições.
 A evolução do schema é controlada por `schema_migrations`; cada referência também grava
 `schema_version` para permitir conversões futuras. Detalhes completos, endpoints e
 limitações estão no documento 16.
+
+**Comparação sem persistência (Marco 2.5).** O resultado de `POST /references/{id}/compare`
+é calculado em memória e devolvido ao cliente: não há tabela de execuções, tentativas ou
+pontuações, e o áudio enviado é descartado após a análise. As estruturas
+`ComparableNote`, `NoteAssessment` e `ComparisonResult` são dataclasses do motor, não
+entidades de banco. Persistir execuções é um passo futuro e exigirá novas tabelas, uma
+decisão de retenção do áudio da voz e uma estratégia de histórico.
 
 ## 2. Diagrama de entidades propostas
 

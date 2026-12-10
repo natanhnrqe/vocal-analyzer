@@ -85,12 +85,21 @@ do arquivo e permite informar artista, BPM, tonalidade e compasso. A lista mostr
 duração, origem e arquivo; o detalhe permite editar metadados e excluir com confirmação,
 avisando que o áudio também será removido.
 
-O detalhe reproduz o áudio original, importa notas por MIDI (`.mid`/`.midi`) e extrai a
-melodia do áudio com pYIN. As notas podem ser editadas (MIDI, início, fim e confiança),
-removidas e marcadas como revisadas. A extração é síncrona, avisa que pode demorar e
-substitui a sequência atual. A biblioteca depende do backend e usa o mesmo cliente HTTP
-tipado do laboratório. Detalhes em
-[../docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
+O detalhe exibe as notas esperadas em um **piano roll** colorido por origem, com playhead
+sincronizado ao áudio, zoom, scroll e clique para posicionar a reprodução. Também importa
+notas por MIDI (`.mid`/`.midi`) e extrai a melodia do áudio com pYIN. As notas podem ser
+editadas (MIDI, início, fim e confiança), removidas e marcadas como revisadas. A extração é
+síncrona, avisa que pode demorar e substitui a sequência atual.
+
+Em **Comparar sua execução**, grave a voz pelo microfone ou importe um arquivo (até 120 s) e
+clique em **Comparar execução**: o backend alinha o trecho à referência e devolve a
+pontuação, os vereditos por nota e o desvio em cents. O relatório mostra o mapa no piano
+roll (referência em roxo, execução colorida pelo veredito, faltantes tracejadas), as
+contagens por tipo de erro e uma tabela por nota. O alinhamento é um deslocamento global
+simples, e o resultado não é salvo ao recarregar a página.
+
+A biblioteca depende do backend e usa o mesmo cliente HTTP tipado do laboratório. Detalhes
+em [../docs/16-biblioteca-de-referencias.md](../docs/16-biblioteca-de-referencias.md).
 
 ## Scripts
 
