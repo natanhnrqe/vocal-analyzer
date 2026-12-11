@@ -166,7 +166,7 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
           {submitting ? 'Importando…' : 'Adicionar à biblioteca'}
         </button>
         <span className="import-form__hint">
-          Depois de importar, você poderá adicionar notas por MIDI ou extrair a melodia do áudio.
+          Depois de importar, prepare a voz guia e ative o microfone para cantar junto.
         </span>
       </div>
     </form>

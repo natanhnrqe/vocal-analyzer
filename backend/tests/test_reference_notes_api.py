@@ -112,6 +112,32 @@ def test_extract_notes_from_stored_audio(client: TestClient) -> None:
     assert 0.0 <= sequence["notes"][0]["confidence"] <= 1.0
 
 
+def test_extracts_aligned_vocal_stem_and_preserves_the_backing_audio(client: TestClient) -> None:
+    backing = wav_bytes(frequency_hz=220)
+    track_id = create_reference(client, data=backing).json()["id"]
+    base = f"{ENDPOINT}/{track_id}"
+
+    extracted = client.post(
+        f"{base}/notes/extract?source=stem",
+        files={"vocal": ("vocal.wav", wav_bytes(frequency_hz=523.25), "audio/wav")},
+    )
+    assert extracted.status_code == 200
+    assert extracted.json()["note_sequence"]["notes"][0]["midi"] == 72
+    contour = client.get(f"{base}/pitch-trajectory").json()
+    assert contour["extraction_method"].startswith("Faixa vocal")
+    assert contour["voiced_sample_count"] > 0
+    assert client.get(f"{base}/audio").content == backing
+
+    rejected = client.post(
+        f"{base}/notes/extract?source=stem",
+        files={"vocal": ("curto.wav", wav_bytes(seconds=0.4), "audio/wav")},
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "reference_vocal_duration_mismatch"
+    assert client.get(base).json()["processing_status"] == "needs_review"
+    assert client.get(f"{base}/pitch-trajectory").json() == contour
+
+
 def test_audio_endpoint_streams_original_bytes(client: TestClient) -> None:
     data = wav_bytes()
     created = create_reference(client, data=data).json()

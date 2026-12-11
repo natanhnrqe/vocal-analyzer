@@ -16,16 +16,20 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
+from typing import Literal
 
 from app.audio_engine.audio import (
     DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
     AudioDurationError,
     AudioLoadError,
+    LoadedAudio,
     load_audio,
     probe_audio,
 )
@@ -36,16 +40,19 @@ from app.audio_engine.comparison import (
     ComparisonResult,
     compare_notes,
 )
+from app.audio_engine.contracts import PitchFrame
 from app.audio_engine.midi_import import (
     MAX_MIDI_BYTES,
     MidiImportError,
     import_midi,
 )
-from app.audio_engine.pitch import analyze_pitch
+from app.audio_engine.pitch import ANALYZER_NAME, ANALYZER_VERSION, analyze_pitch, estimate_pitch
+from app.audio_engine.vocal_separation import isolate_vocals
 from app.persistence.reference_repository import SqliteReferenceRepository
 from app.reference.errors import (
     ReferenceAudioError,
     ReferenceComparisonError,
+    ReferenceError,
     ReferenceExtractionError,
     ReferenceMidiError,
     ReferenceNoteNotFound,
@@ -74,6 +81,7 @@ _NOTE_EDITABLE_FIELDS = frozenset(
     {"midi_note", "start_seconds", "end_seconds", "confidence", "voice"}
 )
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+VocalSource = Literal["track", "separate", "stem"]
 
 
 class ReferenceLibraryService:
@@ -88,6 +96,7 @@ class ReferenceLibraryService:
         max_duration_seconds: float,
         comparison_max_duration_seconds: float = 120.0,
         comparison_config: ComparisonConfig | None = None,
+        demucs_python: Path | None = None,
     ) -> None:
         if max_audio_bytes <= 0:
             raise ValueError("max_audio_bytes deve ser positivo.")
@@ -101,6 +110,12 @@ class ReferenceLibraryService:
         self.max_duration_seconds = max_duration_seconds
         self.comparison_max_duration_seconds = comparison_max_duration_seconds
         self.comparison_config = comparison_config or ComparisonConfig()
+        self._demucs_python = demucs_python
+        self._extraction_lock = Lock()
+
+    @property
+    def vocal_separation_available(self) -> bool:
+        return self._demucs_python is not None and self._demucs_python.is_file()
 
     def list_tracks(self) -> list[ReferenceTrack]:
         return self._repository.list()
@@ -188,30 +203,114 @@ class ReferenceLibraryService:
             metadata=metadata,
         )
 
-    def extract_notes(self, track_id: str) -> ReferenceTrack:
-        """Detecta a melodia do áudio armazenado e substitui as notas esperadas.
+    def extract_notes(
+        self, track_id: str, *, source: VocalSource = "track", vocal: bytes | None = None
+    ) -> ReferenceTrack:
+        """Estimate the continuous vocal F0 and replace the matching note sequence."""
+        with self._vocal_extraction(source, vocal):
+            return self._extract_notes(track_id, source, vocal)
 
-        A extração é síncrona e usa o mesmo pYIN do laboratório. O estado passa
-        por ``processing`` enquanto o áudio é analisado e termina em
-        ``needs_review`` (ou ``failed`` em caso de erro).
-        """
-        track = self.get_track(track_id)
-        path, _ = self.get_audio_path(track_id)
+    def extract_pitch_trajectory(
+        self, track_id: str, *, source: VocalSource = "track", vocal: bytes | None = None
+    ) -> PitchTrajectory:
+        """Extract and persist F0 without writing to the reference notes or review data."""
+        with self._vocal_extraction(source, vocal):
+            path, track = self.get_audio_path(track_id)
+            try:
+                loaded, prefix = self._load_reference_vocal(path, track, source, vocal)
+                frames = estimate_pitch(loaded.samples, loaded.sample_rate_hz)
+                trajectory = self._pitch_trajectory(
+                    frames, f"{prefix}{ANALYZER_NAME} {ANALYZER_VERSION}"
+                )
+            except (AudioLoadError, ValueError) as error:
+                raise ReferenceExtractionError(
+                    f"Não foi possível extrair a trajetória vocal: {error}"
+                ) from error
+            if not self._repository.replace_pitch_trajectory(track_id, trajectory):
+                raise ReferenceNotFound("Referência não encontrada.")
+            return trajectory
+
+    @contextmanager
+    def _vocal_extraction(self, source: VocalSource, vocal: bytes | None) -> Iterator[None]:
+        if source == "stem" and not vocal:
+            raise ReferenceValidationError("Envie uma faixa vocal isolada.")
+        if source != "stem" and vocal is not None:
+            raise ReferenceValidationError(
+                "Selecione a origem Faixa vocal isolada para enviar áudio."
+            )
+        if vocal is not None and len(vocal) > self.max_audio_bytes:
+            raise ReferenceAudioError(
+                "A faixa vocal excede o limite de upload.", code="audio_too_large"
+            )
+        if source == "separate" and not self.vocal_separation_available:
+            raise ReferenceExtractionError(
+                "A separação automática requer o Demucs no servidor. Envie a faixa vocal isolada.",
+                code="reference_separation_unavailable",
+            )
+        if not self._extraction_lock.acquire(blocking=False):
+            raise ReferenceExtractionError(
+                "Outra referência está em análise. Tente novamente quando ela for concluída.",
+                code="reference_extraction_busy",
+            )
+        try:
+            yield
+        finally:
+            self._extraction_lock.release()
+
+    def _load_reference_vocal(
+        self, path: Path, track: ReferenceTrack, source: VocalSource, vocal: bytes | None
+    ) -> tuple[LoadedAudio, str]:
+        prefix = ""
+        if source == "separate" and self._demucs_python is not None:
+            loaded = isolate_vocals(path, self._demucs_python, self.max_duration_seconds)
+            prefix = "Demucs + "
+        else:
+            loaded = load_audio(
+                BytesIO(vocal) if vocal is not None else path,
+                DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
+                max_duration_seconds=self.max_duration_seconds + (0.1 if vocal is not None else 0),
+            )
+            if vocal is not None:
+                prefix = "Faixa vocal + "
+        if source != "track" and abs(loaded.duration_seconds - track.duration_seconds) > 0.1:
+            raise ReferenceExtractionError(
+                "A faixa vocal deve ter a mesma duração da música, "
+                "incluindo o silêncio inicial e final.",
+                code="reference_vocal_duration_mismatch",
+            )
+        return loaded, prefix
+
+    @staticmethod
+    def _pitch_trajectory(frames: Sequence[PitchFrame], method: str) -> PitchTrajectory:
+        if not any(frame.frequency_hz is not None for frame in frames):
+            raise ReferenceExtractionError(
+                "Nenhuma frequência vocal foi detectada no áudio.",
+                code="reference_extraction_empty",
+            )
+        return PitchTrajectory(
+            samples=tuple(
+                PitchSample(
+                    time_seconds=frame.time_seconds,
+                    frequency_hz=frame.frequency_hz,
+                    confidence=frame.confidence,
+                )
+                for frame in frames
+            ),
+            source=DataSource.AUDIO_EXTRACTION,
+            extraction_method=method,
+        )
+
+    def _extract_notes(
+        self, track_id: str, source: VocalSource, vocal: bytes | None
+    ) -> ReferenceTrack:
+        path, track = self.get_audio_path(track_id)
         self.update_processing_status(track_id, ProcessingStatus.PROCESSING)
 
         try:
-            loaded = load_audio(
-                path,
-                DEFAULT_ANALYSIS_SAMPLE_RATE_HZ,
-                max_duration_seconds=self.max_duration_seconds,
-            )
+            loaded, method_prefix = self._load_reference_vocal(path, track, source, vocal)
             result = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
-            if not result.notes:
-                raise ReferenceExtractionError(
-                    "Nenhuma nota estável foi detectada no áudio.",
-                    code="reference_extraction_empty",
-                )
-
+            method = f"{method_prefix}{result.algorithm.name} {result.algorithm.version}"
+            trajectory = self._pitch_trajectory(result.pitch_frames, method)
             sequence = ReferenceNoteSequence(
                 notes=tuple(
                     ReferenceNote(
@@ -224,38 +323,30 @@ class ReferenceLibraryService:
                     for note in result.notes
                 ),
                 source=DataSource.AUDIO_EXTRACTION,
-                extraction_method=f"{result.algorithm.name} {result.algorithm.version}",
+                extraction_method=method,
                 validation_state=ValidationState.NEEDS_REVIEW,
             )
-            trajectory = PitchTrajectory(
-                samples=tuple(
-                    PitchSample(
-                        time_seconds=frame.time_seconds,
-                        frequency_hz=frame.frequency_hz,
-                        confidence=frame.confidence,
-                    )
-                    for frame in result.pitch_frames
-                ),
-                source=DataSource.AUDIO_EXTRACTION,
-                extraction_method=f"{result.algorithm.name} {result.algorithm.version}",
-            )
-            return self._persist_sequence(
-                track,
+            if not self._repository.replace_note_sequence(
+                track_id,
                 sequence,
+                updated_at=datetime.now(UTC),
                 processing_status=ProcessingStatus.NEEDS_REVIEW,
                 data_source=DataSource.AUDIO_EXTRACTION,
                 pitch_trajectory=trajectory,
-            )
+                replace_pitch_trajectory=True,
+            ):
+                raise ReferenceNotFound("Referência não encontrada.")
+            return self.get_track(track_id)
         except ReferenceError:
-            self._mark_failed_quietly(track_id)
+            self._restore_after_extraction_failure(track)
             raise
         except (AudioLoadError, ValueError) as error:
-            self._mark_failed_quietly(track_id)
+            self._restore_after_extraction_failure(track)
             raise ReferenceExtractionError(
                 f"Não foi possível extrair a melodia: {error}"
             ) from error
         except Exception as error:
-            self._mark_failed_quietly(track_id)
+            self._restore_after_extraction_failure(track)
             logger.exception(
                 "Falha inesperada na extração de melodia da referência %s",
                 track_id,
@@ -506,13 +597,19 @@ class ReferenceLibraryService:
             raise ReferenceNotFound("Referência não encontrada.")
         return self.get_track(track.id)
 
-    def _mark_failed_quietly(self, track_id: str) -> None:
+    def _restore_after_extraction_failure(self, track: ReferenceTrack) -> None:
+        status = ProcessingStatus.FAILED
+        if track.note_sequence is not None and track.processing_status in {
+            ProcessingStatus.NEEDS_REVIEW,
+            ProcessingStatus.COMPLETED,
+        }:
+            status = track.processing_status
         try:
-            self.update_processing_status(track_id, ProcessingStatus.FAILED)
+            self.update_processing_status(track.id, status)
         except ReferenceError:
             logger.warning(
-                "Não foi possível marcar a referência %s como falha.",
-                track_id,
+                "Não foi possível restaurar o estado da referência %s.",
+                track.id,
                 exc_info=True,
             )
 
@@ -593,13 +690,7 @@ class ReferenceLibraryService:
     def update_processing_status(self, track_id: str, status: ProcessingStatus) -> ReferenceTrack:
         if not isinstance(status, ProcessingStatus):
             raise ReferenceValidationError("Estado de processamento inválido.")
-        track = self.get_track(track_id)
-        updated = replace(
-            track,
-            processing_status=status,
-            updated_at=datetime.now(UTC),
-        )
-        if not self._repository.update_metadata(updated):
+        if not self._repository.update_processing_status(track_id, status, datetime.now(UTC)):
             raise ReferenceNotFound("Referência não encontrada.")
         return self.get_track(track_id)
 

@@ -1,0 +1,613 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
+import {
+  MIDI_MAX,
+  MIDI_MIN,
+  autoPitchRange,
+  buildPitchSegments,
+  buildPitchStrokes,
+  clamp,
+  clampViewStart,
+  fitPitchWindow,
+  midiToNoteLabel,
+  pitchWindowCenter,
+  robustPitchValues,
+  STRONG_CONFIDENCE,
+  timeToX,
+  trajectoryRangePitches,
+  visibleNotes,
+  visiblePitchSegments,
+  xToTime,
+  type PianoRollLayout,
+  type PianoRollNote,
+  type PianoRollPitchSample,
+  type PianoRollPitchSegment,
+  type PitchReading,
+} from '../library/pianoRollModel'
+import {
+  assignPitchToNotes,
+  editorNoteShapes,
+  hitEditorNote,
+  readReferencePitch,
+} from '../library/referenceBlobs'
+import { StudioIcon } from './StudioIcon'
+import {
+  contextFor,
+  drawStudioOverview,
+  drawStudioRoll,
+  formatStudioTime,
+} from './studioRollCanvas'
+import type { useSongSession } from './useSongSession'
+
+const PITCH_BOUNDS = { minMidi: MIDI_MIN, maxMidi: MIDI_MAX }
+const PITCH_ZOOM = [8, 12, 18, 24, 36, 48]
+const TIME_ZOOM = [2, 4, 8, 12, 24, 48, 96]
+const frequencyFormat = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+})
+
+interface StudioRollProps {
+  guideNotes: readonly PianoRollNote[]
+  guideSamples: readonly PianoRollPitchSample[]
+  session: ReturnType<typeof useSongSession>
+  editor: {
+    selectedId: string | null
+    onSelect: (id: string | null) => void
+    inspector: (reading: PitchReading | null, time: number, inspecting: boolean) => ReactNode
+  }
+}
+
+function useMeasuredCanvas() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const canvas = ref.current
+    if (!canvas) return
+    const observer = new ResizeObserver(([entry]) => {
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, ...size }
+}
+
+function timeFromKey(
+  event: KeyboardEvent,
+  value: number,
+  max: number,
+  step: number,
+): number | null {
+  switch (event.key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return value + step
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return value - step
+    case 'PageUp':
+      return value + step * 4
+    case 'PageDown':
+      return value - step * 4
+    case 'Home':
+      return 0
+    case 'End':
+      return max
+    default:
+      return null
+  }
+}
+
+function pitchExtremes(segments: readonly PianoRollPitchSegment[]): number[] {
+  const strong = segments.flatMap((segment) =>
+    segment.filter((point) => point.confidence >= STRONG_CONFIDENCE).map((point) => point.pitch),
+  )
+  const values = robustPitchValues(strong.length >= 6 ? strong : trajectoryRangePitches(segments))
+  if (values.length === 0) return []
+  let lowest = values[0]
+  let highest = values[0]
+  for (const value of values) {
+    lowest = Math.min(lowest, value)
+    highest = Math.max(highest, value)
+  }
+  return [lowest, highest]
+}
+
+function MicrophoneReading({
+  reading,
+  fallback,
+}: {
+  reading: PitchReading | null
+  fallback: string
+}) {
+  return (
+    <div className="studio-voice studio-voice--mic">
+      <span className="studio-voice__label">
+        <span className="studio-voice__swatch" aria-hidden="true" />
+        Sua voz
+      </span>
+      <span className="studio-voice__data">
+        {reading ? (
+          <>
+            <strong>{reading.label}</strong>
+            <span>{frequencyFormat.format(reading.frequencyHz)} Hz</span>
+            <span title="Distância da nota mais próxima em cents">
+              {Math.round(reading.cents) > 0 ? '+' : ''}
+              {Math.round(reading.cents)} ¢
+            </span>
+          </>
+        ) : (
+          <span>{fallback}</span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+export function StudioRoll({ guideNotes, guideSamples, session, editor }: StudioRollProps) {
+  const { ref: canvasRef, width, height } = useMeasuredCanvas()
+  const { ref: overviewRef, width: overviewWidth, height: overviewHeight } = useMeasuredCanvas()
+  const overviewDrag = useRef<number | null>(null)
+  const {
+    take,
+    takeVersion,
+    position,
+    duration,
+    phase,
+    microphone,
+    microphoneActive,
+    seek,
+    excerpt,
+  } = session
+  const selected = editor.selectedId
+    ? guideNotes.find((note) => note.id === editor.selectedId)
+    : undefined
+  const playing = phase === 'playing'
+  const [seconds, setSeconds] = useState(8)
+  const [requestedStart, setRequestedStart] = useState(position)
+  const [follow, setFollow] = useState(false)
+  const [pitchZoom, setPitchZoom] = useState(0)
+  const [pitchCenter, setPitchCenter] = useState(60)
+  const [hoverTime, setHoverTime] = useState<number | null>(null)
+
+  const span = seconds === 0 ? duration : Math.min(seconds, duration)
+  // Page ahead near the right edge and keep part of the previous phrase in view.
+  const page = span * 0.65
+  const followingStart = Math.floor(Math.max(0, position - span * 0.2) / page) * page
+  const start = clampViewStart(follow ? followingStart : requestedStart, span, duration)
+  const end = start + span
+
+  const guide = useMemo(() => buildPitchSegments(guideSamples), [guideSamples])
+  const assignments = useMemo(() => assignPitchToNotes(guideNotes, guide), [guideNotes, guide])
+  const guideBounds = useMemo(
+    () => autoPitchRange(guide.length ? [] : guideNotes, trajectoryRangePitches(guide)),
+    [guideNotes, guide],
+  )
+  const contourVersion = span <= 48 || !playing ? takeVersion : Math.ceil(takeVersion / 3)
+  const showTake = microphoneActive && microphone !== 'opening'
+  const micSegments = useMemo(
+    () => (showTake && contourVersion !== 0 ? take.segments(start, end) : []),
+    [take, showTake, contourVersion, start, end],
+  )
+  const micExtremes = useMemo(() => pitchExtremes(micSegments), [micSegments])
+  const localGuideNotes = useMemo(
+    () => visibleNotes(guideNotes, start, end),
+    [guideNotes, start, end],
+  )
+  const localGuideExtremes = useMemo(
+    () => pitchExtremes(visiblePitchSegments(guide, start, end)),
+    [guide, start, end],
+  )
+  const fit = useMemo(() => {
+    const selectedInView = selected && selected.endSeconds >= start && selected.startSeconds <= end
+    const localNotes = localGuideExtremes.length
+      ? selectedInView
+        ? [selected]
+        : []
+      : localGuideNotes
+    if (localNotes.length === 0 && localGuideExtremes.length === 0) return guideBounds
+    return autoPitchRange(localNotes, localGuideExtremes)
+  }, [localGuideNotes, localGuideExtremes, guideBounds, selected, start, end])
+  const range = pitchZoom === 0 ? fit : fitPitchWindow(pitchCenter, pitchZoom, PITCH_BOUNDS)
+  const { minMidi, maxMidi } = range
+  const gutter = width < 540 ? 52 : 66
+  const layout: PianoRollLayout = useMemo(
+    () => ({
+      left: gutter,
+      gutterWidth: gutter,
+      top: 32,
+      plotWidth: Math.max(1, width - gutter),
+      plotHeight: Math.max(1, height - 32),
+      plotBottom: height,
+      rowHeight: (height - 32) / (maxMidi - minMidi + 1),
+      minMidi,
+      maxMidi,
+      startSeconds: start,
+      endSeconds: end,
+    }),
+    [width, height, gutter, minMidi, maxMidi, start, end],
+  )
+  const guideStrokes = useMemo(() => buildPitchStrokes(guide, layout), [guide, layout])
+  const shapes = useMemo(
+    () => editorNoteShapes(localGuideNotes, assignments, layout),
+    [assignments, localGuideNotes, layout],
+  )
+  const selectedId = editor.selectedId
+
+  useEffect(() => {
+    if (!canvasRef.current || width <= 0 || height <= 32) return
+    const ctx = contextFor(canvasRef.current, width, height)
+    if (ctx)
+      drawStudioRoll(ctx, width, height, layout, guideStrokes, micSegments, shapes, selectedId)
+  }, [canvasRef, width, height, layout, guideStrokes, micSegments, shapes, selectedId])
+
+  useEffect(() => {
+    if (!overviewRef.current || overviewWidth <= 0 || overviewHeight <= 0) return
+    const ctx = contextFor(overviewRef.current, overviewWidth, overviewHeight)
+    if (!ctx) return
+    drawStudioOverview(
+      ctx,
+      {
+        ...guideBounds,
+        left: 0,
+        gutterWidth: 0,
+        top: 0,
+        plotWidth: overviewWidth,
+        plotHeight: overviewHeight,
+        plotBottom: overviewHeight,
+        rowHeight: overviewHeight / (guideBounds.maxMidi - guideBounds.minMidi + 1),
+        startSeconds: 0,
+        endSeconds: duration,
+      },
+      guideNotes,
+      guide,
+    )
+  }, [overviewRef, overviewWidth, overviewHeight, duration, guide, guideNotes, guideBounds])
+
+  const inspected = playing ? null : hoverTime
+  const readTime = inspected ?? position
+  const micReading = showTake ? take.at(readTime, playing ? 0.18 : 0.035) : null
+  const guideReading = readReferencePitch(guideSamples, readTime, selected?.midi)
+  const micStatus =
+    microphone === 'opening'
+      ? 'Aguardando permissão…'
+      : microphone === 'muted'
+        ? 'Microfone sem sinal'
+        : 'Microfone ativo'
+  const micOutside =
+    micExtremes.length > 0 && (micExtremes[0] < minMidi || micExtremes[1] > maxMidi)
+
+  function fitVoices() {
+    const fitted = {
+      minMidi: Math.max(MIDI_MIN, Math.min(fit.minMidi, Math.floor(micExtremes[0]) - 2)),
+      maxMidi: Math.min(MIDI_MAX, Math.max(fit.maxMidi, Math.ceil(micExtremes[1]) + 2)),
+    }
+    setPitchCenter(pitchWindowCenter(fitted))
+    setPitchZoom(fitted.maxMidi - fitted.minMidi + 1)
+  }
+
+  function changeTimeZoom(value: number) {
+    setHoverTime(null)
+    const nextSpan = value === 0 ? duration : Math.min(value, duration)
+    if (!follow) {
+      const anchor = selected ? (selected.startSeconds + selected.endSeconds) / 2 : position
+      const visible = anchor >= start && anchor <= end
+      const fraction = visible ? clamp((anchor - start) / span, 0.15, 0.85) : 0.5
+      setRequestedStart(
+        clampViewStart(
+          (visible ? anchor : start + span / 2) - nextSpan * fraction,
+          nextSpan,
+          duration,
+        ),
+      )
+    }
+    setSeconds(value)
+  }
+
+  function pan(next: number) {
+    setHoverTime(null)
+    setFollow(false)
+    setRequestedStart(clampViewStart(next, span, duration))
+  }
+
+  function restartFollowing() {
+    if (follow) setRequestedStart(start)
+    setFollow(!follow)
+  }
+
+  function plotPoint(event: MouseEvent<HTMLCanvasElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const x = event.clientX - bounds.left
+    return { x, y: event.clientY - bounds.top }
+  }
+
+  function selectAdjacentNote(direction: number) {
+    const index = guideNotes.findIndex((note) => note.id === selectedId)
+    const atPlayhead = guideNotes.findIndex((note) => note.endSeconds >= position)
+    const next =
+      index >= 0 ? index + direction : atPlayhead < 0 ? guideNotes.length - 1 : atPlayhead
+    const note = guideNotes[clamp(next, 0, guideNotes.length - 1)]
+    if (!note) return
+    if (note.startSeconds < start || note.startSeconds > end) pan(note.startSeconds - span * 0.22)
+    if (pitchZoom && (note.midi < minMidi || note.midi > maxMidi)) setPitchCenter(note.midi)
+    editor.onSelect(note.id)
+  }
+
+  function seekFromRuler(seconds: number) {
+    setHoverTime(null)
+    if (!follow && (seconds < start || seconds > end)) pan(seconds - span * 0.2)
+    seek(seconds)
+  }
+
+  function overviewTime(event: PointerEvent<HTMLDivElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return clamp((event.clientX - bounds.left) / bounds.width, 0, 1) * duration
+  }
+
+  const x = timeToX(position, layout)
+  const excerptStart = excerpt && Math.max(excerpt.start, start)
+  const excerptEnd = excerpt && Math.min(excerpt.end, end)
+  const displayedZoom = seconds >= duration ? 0 : seconds
+  return (
+    <div className="studio-roll-frame studio-roll-frame--editor">
+      <div className="studio-roll-main">
+        <div className="studio-roll-tools">
+          <div className="studio-voices">
+            <span className="reference-editor__curve-label">Voz de referência</span>
+            {microphoneActive && (
+              <>
+                <span className="studio-microphone-status" role="status">
+                  {micStatus}
+                </span>
+                {showTake && (
+                  <MicrophoneReading reading={micReading?.pitch ?? null} fallback="Sem pitch" />
+                )}
+                {micOutside && (
+                  <button
+                    className="studio-action studio-fit-voices"
+                    type="button"
+                    onClick={fitVoices}
+                  >
+                    Enquadrar vozes
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <div className="studio-zoom" aria-label="Zoom do piano roll">
+            <label>
+              <span>Tempo</span>
+              <select
+                value={displayedZoom}
+                onChange={(event) => changeTimeZoom(Number(event.currentTarget.value))}
+              >
+                {TIME_ZOOM.filter((option) => option < duration).map((option) => (
+                  <option key={option} value={option}>
+                    {option} s
+                  </option>
+                ))}
+                <option value={0}>Música inteira</option>
+              </select>
+            </label>
+            <label>
+              <span>Altura</span>
+              <select
+                value={pitchZoom}
+                onChange={(event) => {
+                  setPitchCenter(selected?.midi ?? pitchWindowCenter(range))
+                  setPitchZoom(Number(event.currentTarget.value))
+                }}
+              >
+                <option value={0}>Automática</option>
+                {pitchZoom > 0 && !PITCH_ZOOM.includes(pitchZoom) && (
+                  <option value={pitchZoom}>{pitchZoom} semitons</option>
+                )}
+                {PITCH_ZOOM.map((option) => (
+                  <option key={option} value={option}>
+                    {option} semitons
+                  </option>
+                ))}
+              </select>
+            </label>
+            {pitchZoom > 0 && (
+              <div className="studio-zoom-pan">
+                <button
+                  className="studio-icon-button"
+                  type="button"
+                  title="Subir faixa de notas"
+                  aria-label="Subir faixa de notas"
+                  onClick={() =>
+                    setPitchCenter(
+                      clamp(
+                        pitchWindowCenter(range) + 3,
+                        MIDI_MIN + (pitchZoom - 1) / 2,
+                        MIDI_MAX - (pitchZoom - 1) / 2,
+                      ),
+                    )
+                  }
+                >
+                  <StudioIcon name="up" size={15} />
+                </button>
+                <button
+                  className="studio-icon-button"
+                  type="button"
+                  title="Descer faixa de notas"
+                  aria-label="Descer faixa de notas"
+                  onClick={() =>
+                    setPitchCenter(
+                      clamp(
+                        pitchWindowCenter(range) - 3,
+                        MIDI_MIN + (pitchZoom - 1) / 2,
+                        MIDI_MAX - (pitchZoom - 1) / 2,
+                      ),
+                    )
+                  }
+                >
+                  <StudioIcon name="down" size={15} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="studio-plot">
+          <canvas
+            ref={canvasRef}
+            className="studio-plot__canvas studio-plot__canvas--editor"
+            role="group"
+            tabIndex={0}
+            aria-label="Notas da referência. Use as setas para selecionar uma nota."
+            onPointerMove={(event) => {
+              const point = plotPoint(event)
+              if (!playing)
+                setHoverTime(
+                  point.x >= gutter && point.y >= layout.top ? xToTime(point.x, layout) : null,
+                )
+            }}
+            onPointerLeave={() => setHoverTime(null)}
+            onClick={(event) => {
+              const point = plotPoint(event)
+              if (point.x < gutter) return
+              editor.onSelect(hitEditorNote(shapes, point.x, point.y)?.id ?? null)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') editor.onSelect(null)
+              else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
+                selectAdjacentNote(event.key === 'ArrowRight' ? 1 : -1)
+              else return
+              event.preventDefault()
+            }}
+          />
+          {excerptStart !== null && excerptEnd !== null && excerptEnd > excerptStart && (
+            <span
+              className="studio-excerpt"
+              aria-hidden="true"
+              style={{
+                left: timeToX(excerptStart, layout),
+                width: timeToX(excerptEnd, layout) - timeToX(excerptStart, layout),
+              }}
+            />
+          )}
+          <div
+            className="studio-ruler-target"
+            style={{ left: gutter, height: layout.top }}
+            role="slider"
+            tabIndex={0}
+            aria-label="Régua de reprodução"
+            aria-valuemin={0}
+            aria-valuemax={duration}
+            aria-valuenow={position}
+            aria-valuetext={formatStudioTime(position, true)}
+            onPointerEnter={() => setHoverTime(null)}
+            onClick={(event) => {
+              const bounds = event.currentTarget.getBoundingClientRect()
+              seekFromRuler(xToTime(gutter + event.clientX - bounds.left, layout))
+            }}
+            onKeyDown={(event) => {
+              const next = timeFromKey(event, position, duration, event.shiftKey ? 5 : 1)
+              if (next === null) return
+              event.preventDefault()
+              seekFromRuler(clamp(next, 0, duration))
+            }}
+          />
+          {position >= start && position <= end && (
+            <span className="studio-playhead" style={{ left: x }} aria-hidden="true" />
+          )}
+          {inspected !== null && (
+            <span
+              className="studio-inspect-line"
+              style={{ left: timeToX(inspected, layout) }}
+              aria-hidden="true"
+            />
+          )}
+        </div>
+
+        <div className="studio-overview">
+          <div className="studio-overview__label">
+            <StudioIcon name="timeline" />
+            <span>Visão geral</span>
+          </div>
+          <div className="studio-overview__lane">
+            <div
+              className="studio-overview__navigation"
+              role="slider"
+              tabIndex={0}
+              aria-label="Trecho visível da música"
+              aria-valuemin={0}
+              aria-valuemax={Math.max(0, duration - span)}
+              aria-valuenow={start}
+              aria-valuetext={`${formatStudioTime(start)} a ${formatStudioTime(end)}`}
+              onPointerDown={(event) => {
+                if (span >= duration || event.button !== 0) return
+                const time = overviewTime(event)
+                overviewDrag.current = time >= start && time <= end ? time - start : span / 2
+                event.currentTarget.setPointerCapture(event.pointerId)
+                event.currentTarget.focus()
+                pan(time - overviewDrag.current)
+              }}
+              onPointerMove={(event) => {
+                if (overviewDrag.current !== null) pan(overviewTime(event) - overviewDrag.current)
+              }}
+              onLostPointerCapture={() => {
+                overviewDrag.current = null
+              }}
+              onKeyDown={(event) => {
+                const next = timeFromKey(event, start, Math.max(0, duration - span), span / 4)
+                if (next === null) return
+                event.preventDefault()
+                pan(next)
+              }}
+            >
+              <canvas ref={overviewRef} aria-hidden="true" />
+              <span
+                className="studio-overview__window"
+                style={{
+                  left: `${(100 * start) / duration}%`,
+                  width: `${(100 * span) / duration}%`,
+                }}
+                aria-hidden="true"
+              />
+              <span
+                className="studio-overview__cursor"
+                style={{ left: `${(100 * position) / duration}%` }}
+                aria-hidden="true"
+              />
+            </div>
+            <div className="studio-overview__times">
+              <span>00:00</span>
+              <span>{formatStudioTime(duration)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="studio-roll-footer">
+          <span className="studio-roll-footer__range">
+            <strong>
+              {formatStudioTime(start)} – {formatStudioTime(end)}
+            </strong>
+            <span aria-hidden="true">·</span>
+            {midiToNoteLabel(minMidi)} – {midiToNoteLabel(maxMidi)}
+          </span>
+          <button
+            type="button"
+            className="studio-action studio-action--minimal"
+            aria-pressed={follow}
+            onClick={restartFollowing}
+          >
+            <StudioIcon name="follow" size={16} /> Seguir cursor
+          </button>
+        </div>
+      </div>
+      {editor.inspector(guideReading, readTime, inspected !== null)}
+    </div>
+  )
+}

@@ -171,6 +171,10 @@ class ReferenceTrackListModel(BaseModel):
     total: int
 
 
+class ReferenceExtractionConfig(BaseModel):
+    separation_available: bool
+
+
 class ReferencePitchSampleModel(BaseModel):
     """Amostra de F0 com posição temporal e confiança originais."""
 

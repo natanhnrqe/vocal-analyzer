@@ -396,3 +396,37 @@ def test_extraction_persists_the_analyzed_trajectory(client: TestClient) -> None
     voiced = [sample["frequency_hz"] for sample in samples if sample["frequency_hz"] is not None]
     assert all(frequency > 0 for frequency in voiced)
     assert body["duration_seconds"] == pytest.approx(times[-1])
+
+
+def test_extract_only_pitch_preserves_reviewed_notes_and_previous_pitch_on_failure(
+    client: TestClient,
+) -> None:
+    created = create_reference(client)
+    base = f"{ENDPOINT}/{created['id']}"
+    assert client.post(f"{base}/notes/extract").status_code == 200
+    reviewed = client.post(f"{base}/notes/review").json()
+    assert reviewed["note_sequence"]["validation_state"] == "reviewed"
+
+    # Simulate a reference reviewed before pitch trajectories were persisted.
+    settings = client.app.state.settings  # type: ignore[attr-defined]
+    with sqlite3.connect(settings.database_path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(
+            "DELETE FROM reference_pitch_trajectories WHERE track_id = ?", (created["id"],)
+        )
+    assert client.get(f"{base}/pitch-trajectory").json() is None
+
+    response = client.post(f"{base}/pitch-trajectory")
+    assert response.status_code == 200
+    trajectory = response.json()
+    assert trajectory["voiced_sample_count"] > 0
+    assert client.get(base).json() == reviewed
+    assert client.get(f"{base}/pitch-trajectory").json() == trajectory
+
+    failed = client.post(
+        f"{base}/pitch-trajectory?source=stem",
+        files={"vocal": ("curto.wav", wav_bytes(seconds=0.4), "audio/wav")},
+    )
+    assert failed.status_code == 422
+    assert client.get(f"{base}/pitch-trajectory").json() == trajectory
+    assert client.get(base).json() == reviewed

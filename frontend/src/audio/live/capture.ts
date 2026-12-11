@@ -16,15 +16,20 @@ interface LiveCapture {
 }
 
 interface CaptureCallbacks {
-  onReady: () => void
-  onEvents: (events: LiveEvent[]) => void
+  onReady: (inputLatencySeconds: number) => void
+  onEvents: (events: LiveEvent[], contextOriginSeconds: number) => void
+  onMute?: (muted: boolean) => void
   onFailure: (error: unknown) => void
   onDiagnostics?: (snapshot: SessionDiagnosticsSnapshot) => void
 }
 
 let nextSessionId = 0
 
-export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): LiveCapture {
+export function openLiveCapture(
+  maxHz: LiveMaxHz,
+  callbacks: CaptureCallbacks,
+  sharedContext?: AudioContext,
+): LiveCapture {
   if (
     !navigator.mediaDevices?.getUserMedia ||
     typeof AudioContext === 'undefined' ||
@@ -38,7 +43,7 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
   const diagnostics =
     typeof location !== 'undefined' &&
     new URLSearchParams(location.search).get('liveDiagnostics') === '1'
-  const context = new AudioContext()
+  const context = sharedContext ?? new AudioContext()
   let stream: MediaStream | null = null
   let track: MediaStreamTrack | null = null
   let worklet: AudioWorkletNode | null = null
@@ -53,7 +58,7 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
     if (closed) return
     closed = true
     clearTimeout(timeout)
-    context.onstatechange = null
+    context.removeEventListener('statechange', handleContextState)
     if (track) {
       track.onended = null
       track.onmute = null
@@ -64,13 +69,20 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
     worklet?.disconnect()
     worklet?.port.close()
     worker?.terminate()
-    if (context.state !== 'closed') void context.close().catch(() => {})
+    if (!sharedContext && context.state !== 'closed') void context.close().catch(() => {})
   }
 
   function fail(error: unknown) {
     if (closed) return
     stop()
     callbacks.onFailure(error)
+  }
+
+  const disrupted = () =>
+    fail(new Error('A captura foi interrompida. Ative o microfone novamente.'))
+
+  function handleContextState() {
+    if (origin !== null && context.state !== 'running') disrupted()
   }
 
   async function initialize() {
@@ -84,8 +96,8 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
     }
 
     track = stream.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') throw new Error('O microfone foi desconectado.')
     track.onended = () => fail(new Error('O microfone foi desconectado.'))
-    if (track.readyState === 'ended') throw new Error('O microfone foi desconectado.')
 
     timeout = setTimeout(() => fail(new Error('O monitor não conseguiu iniciar a captura.')), 10000)
     await Promise.all([resumed, context.audioWorklet.addModule(workletUrl)])
@@ -107,7 +119,9 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
     const channel = new MessageChannel()
 
     function updateMute() {
-      node.port.postMessage({ type: 'mute', muted: track?.muted ?? false })
+      const muted = track?.muted ?? false
+      node.port.postMessage({ type: 'mute', muted })
+      if (origin !== null) callbacks.onMute?.(muted)
     }
 
     track.onmute = updateMute
@@ -116,16 +130,16 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
       if (closed || origin !== null) return
       origin = data
       clearTimeout(timeout)
-      callbacks.onReady()
+      const settings = track?.getSettings() as
+        (MediaTrackSettings & { latency?: number }) | undefined
+      const latency = settings?.latency ?? 0
+      callbacks.onReady(Number.isFinite(latency) && latency > 0 ? latency : 0)
+      if (track?.muted) callbacks.onMute?.(true)
     }
-    const disrupted = () =>
-      fail(new Error('A captura foi interrompida. Inicie o monitor novamente.'))
     node.onprocessorerror = disrupted
     receiver.onerror = disrupted
     receiver.onmessageerror = disrupted
-    context.onstatechange = () => {
-      if (origin !== null && context.state !== 'running') disrupted()
-    }
+    context.addEventListener('statechange', handleContextState)
     receiver.onmessage = ({ data }: MessageEvent<WorkerUpdate>) => {
       if (closed || data.sessionId !== sessionId) return
       if (data.type === 'ready') {
@@ -142,7 +156,7 @@ export function openLiveCapture(maxHz: LiveMaxHz, callbacks: CaptureCallbacks): 
           console.info('[live-pitch] diagnostics', data.diagnostics)
         }
       }
-      callbacks.onEvents(data.events)
+      if (origin !== null) callbacks.onEvents(data.events, origin / context.sampleRate)
       const ack: WorkerCommand = { type: 'ack', sessionId, firstSample: data.firstSample }
       receiver.postMessage(ack)
     }

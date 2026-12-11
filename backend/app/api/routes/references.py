@@ -25,6 +25,7 @@ from app.reference.errors import (
 )
 from app.schemas.comparison import ComparisonResultModel
 from app.schemas.reference import (
+    ReferenceExtractionConfig,
     ReferenceMetadataUpdate,
     ReferenceNoteSequenceModel,
     ReferenceNoteUpdate,
@@ -35,7 +36,7 @@ from app.schemas.reference import (
     ReferenceTrackListModel,
     ReferenceTrackSummaryModel,
 )
-from app.services.reference_library import ReferenceLibraryService
+from app.services.reference_library import ReferenceLibraryService, VocalSource
 
 router = APIRouter(prefix="/references", tags=["referências"])
 Service = Annotated[ReferenceLibraryService, Depends(get_reference_service)]
@@ -64,6 +65,8 @@ def _to_app_error(error: ReferenceError) -> AppError:
         status_code = 404 if error.code == "reference_audio_not_found" else 422
         if error.code == "reference_extraction_failed":
             status_code = 500
+        if error.code == "reference_extraction_busy":
+            status_code = 409
         return AppError(error.message, code=error.code, status_code=status_code)
     if isinstance(error, ReferenceComparisonError):
         status_code = 422 if error.code.startswith("comparison_") else 500
@@ -93,6 +96,11 @@ async def list_references(service: Service) -> ReferenceTrackListModel:
         items=[ReferenceTrackSummaryModel.from_domain(track) for track in tracks],
         total=len(tracks),
     )
+
+
+@router.get("/extraction-config", response_model=ReferenceExtractionConfig)
+async def get_extraction_config(service: Service) -> ReferenceExtractionConfig:
+    return ReferenceExtractionConfig(separation_available=service.vocal_separation_available)
 
 
 @router.post(
@@ -176,6 +184,30 @@ async def get_reference_pitch_trajectory(
         raise _to_app_error(error) from error
     if trajectory is None:
         return None
+    return ReferencePitchTrajectoryModel.from_domain(trajectory)
+
+
+@router.post(
+    "/{track_id}/pitch-trajectory",
+    response_model=ReferencePitchTrajectoryModel,
+    summary="Extrai o contorno vocal preservando a sequência de notas",
+)
+async def extract_reference_pitch_trajectory(
+    track_id: str,
+    service: Service,
+    source: Annotated[VocalSource, Query(description="Origem do vocal analisado.")] = "track",
+    vocal: Annotated[UploadFile | None, File(description="Faixa vocal alinhada à música.")] = None,
+) -> ReferencePitchTrajectoryModel:
+    try:
+        data = await vocal.read(service.max_audio_bytes + 1) if vocal is not None else None
+        trajectory = await run_in_threadpool(
+            service.extract_pitch_trajectory, track_id, source=source, vocal=data
+        )
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    finally:
+        if vocal is not None:
+            await vocal.close()
     return ReferencePitchTrajectoryModel.from_domain(trajectory)
 
 
@@ -272,11 +304,20 @@ async def import_reference_midi(
     response_model=ReferenceTrackDetailModel,
     summary="Extrai a melodia do áudio armazenado",
 )
-async def extract_reference_notes(track_id: str, service: Service) -> ReferenceTrackDetailModel:
+async def extract_reference_notes(
+    track_id: str,
+    service: Service,
+    source: Annotated[VocalSource, Query(description="Origem do vocal analisado.")] = "track",
+    vocal: Annotated[UploadFile | None, File(description="Faixa vocal alinhada à música.")] = None,
+) -> ReferenceTrackDetailModel:
     try:
-        track = await run_in_threadpool(service.extract_notes, track_id)
+        data = await vocal.read(service.max_audio_bytes + 1) if vocal is not None else None
+        track = await run_in_threadpool(service.extract_notes, track_id, source=source, vocal=data)
     except ReferenceError as error:
         raise _to_app_error(error) from error
+    finally:
+        if vocal is not None:
+            await vocal.close()
     return ReferenceTrackDetailModel.from_domain(track)
 
 

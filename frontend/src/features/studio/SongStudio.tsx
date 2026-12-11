@@ -1,0 +1,401 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  extractReferenceNotes,
+  extractReferencePitchTrajectory,
+  getReference,
+  getReferencePitchTrajectory,
+  referenceAudioUrl,
+  type ReferenceVocalSource,
+} from '../../services/api/references'
+import type { ReferencePitchTrajectory, ReferenceTrackDetail } from '../../types/reference'
+import { errorMessage } from '../../utils/errors'
+import { ReferenceDetail } from '../library/ReferenceDetail'
+import { ReferenceNoteInspector } from '../library/ReferenceNoteInspector'
+import {
+  buildPitchSegments,
+  type PianoRollNote,
+  type PianoRollPitchSample,
+} from '../library/pianoRollModel'
+import { firstPhraseTime } from '../library/referenceBlobs'
+import { ReferenceVocalForm } from './ReferenceVocalForm'
+import { StudioIcon } from './StudioIcon'
+import { StudioRoll } from './StudioRoll'
+import { formatStudioTime } from './studioRollCanvas'
+import { useSongSession } from './useSongSession'
+
+const NO_SAMPLES: PianoRollPitchSample[] = []
+
+interface SongStudioProps {
+  detail: ReferenceTrackDetail
+  onUpdated: (detail: ReferenceTrackDetail) => void
+  onDeleted: (id: string) => void
+}
+
+function pitchSamples(result: ReferencePitchTrajectory | null): PianoRollPitchSample[] {
+  return (
+    result?.samples.map((point) => ({
+      timeSeconds: point.time_seconds,
+      frequencyHz: point.frequency_hz,
+      confidence: point.confidence,
+    })) ?? NO_SAMPLES
+  )
+}
+
+export function SongStudio({ detail, onUpdated, onDeleted }: SongStudioProps) {
+  const [panel, setPanel] = useState<'guide' | 'details' | null>(null)
+  const [extracting, setExtracting] = useState(false)
+  const [extractError, setExtractError] = useState('')
+  const [trajectoryRequest, setTrajectoryRequest] = useState(0)
+  const [trajectory, setTrajectory] = useState<{
+    key: string
+    samples: PianoRollPitchSample[]
+    error?: string
+  }>()
+  const key = [detail.id, detail.note_sequence?.created_at, trajectoryRequest].join(':')
+
+  useEffect(() => {
+    let active = true
+    void getReferencePitchTrajectory(detail.id).then(
+      (result) => {
+        if (active) setTrajectory({ key, samples: pitchSamples(result) })
+      },
+      (failure: unknown) => {
+        if (active) setTrajectory({ key, samples: NO_SAMPLES, error: errorMessage(failure) })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [detail.id, key])
+
+  useEffect(() => {
+    if (detail.processing_status !== 'processing' || extracting) return
+    let active = true
+    const poll = window.setInterval(() => {
+      void getReference(detail.id).then(
+        (result) => {
+          if (active && result.processing_status !== 'processing') onUpdated(result)
+        },
+        () => {},
+      )
+    }, 3000)
+    return () => {
+      active = false
+      window.clearInterval(poll)
+    }
+  }, [detail.id, detail.processing_status, extracting, onUpdated])
+
+  const guideNotes = useMemo<PianoRollNote[]>(
+    () =>
+      detail.note_sequence?.notes.map((note) => ({
+        id: note.id,
+        midi: note.midi,
+        startSeconds: note.start_seconds,
+        endSeconds: note.end_seconds,
+      })) ?? [],
+    [detail.note_sequence],
+  )
+  const loaded = trajectory?.key === key ? trajectory : undefined
+  const guideSamples = loaded?.samples ?? NO_SAMPLES
+  const guideStatus = !loaded
+    ? 'Carregando o contorno vocal…'
+    : loaded.error
+      ? 'Contorno indisponível'
+      : guideSamples.length
+        ? 'Sem pitch'
+        : 'Sem contorno analisado'
+
+  async function prepare(
+    source: ReferenceVocalSource,
+    vocal: File | undefined,
+    replaceNotes: boolean,
+  ) {
+    if (extracting) return
+    setExtracting(true)
+    setExtractError('')
+    try {
+      if (detail.note_sequence && !replaceNotes) {
+        const result = await extractReferencePitchTrajectory(detail.id, source, vocal)
+        setTrajectory({ key, samples: pitchSamples(result) })
+      } else {
+        const updated = await extractReferenceNotes(detail.id, source, vocal)
+        onUpdated(updated)
+      }
+      setPanel(null)
+    } catch (failure) {
+      setExtractError(errorMessage(failure))
+    } finally {
+      setExtracting(false)
+    }
+  }
+
+  const notice = (
+    <>
+      {extracting ? (
+        <p className="studio-message" role="status">
+          Analisando a voz de referência…
+        </p>
+      ) : !loaded ? (
+        <p className="studio-message" role="status">
+          Carregando o contorno vocal…
+        </p>
+      ) : loaded.error ? (
+        <div className="studio-guide-prompt" role="alert">
+          <span>{loaded.error}</span>
+          <button
+            className="studio-action"
+            type="button"
+            onClick={() => setTrajectoryRequest((attempt) => attempt + 1)}
+          >
+            Recarregar contorno
+          </button>
+        </div>
+      ) : (
+        guideSamples.length === 0 && (
+          <div className="studio-guide-prompt">
+            <span>
+              {guideNotes.length > 0
+                ? 'As notas de referência estão disponíveis. O contorno vocal ainda não foi analisado.'
+                : 'Analise a voz para visualizar o contorno e as notas da referência.'}
+            </span>
+          </div>
+        )
+      )}
+      {panel === 'guide' && (
+        <ReferenceVocalForm
+          busy={extracting}
+          hasSequence={detail.note_sequence !== null}
+          onPrepare={prepare}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {extractError && (
+        <p className="studio-message studio-message--error" role="alert">
+          {extractError}
+        </p>
+      )}
+    </>
+  )
+
+  if (!trajectory) return <section className="studio-workspace">{notice}</section>
+
+  return (
+    <>
+      <SongSession
+        detail={detail}
+        guideNotes={guideNotes}
+        guideSamples={guideSamples}
+        guideStatus={guideStatus}
+        notice={notice}
+        analysisAction={
+          <button
+            className="studio-action"
+            type="button"
+            disabled={extracting}
+            aria-expanded={panel === 'guide'}
+            onClick={() => setPanel(panel === 'guide' ? null : 'guide')}
+          >
+            {guideSamples.length ? 'Reanalisar voz' : 'Analisar voz'}
+          </button>
+        }
+        onUpdated={onUpdated}
+      />
+      <div className="studio-secondary">
+        <button
+          className="studio-action studio-action--minimal"
+          type="button"
+          aria-expanded={panel === 'details'}
+          onClick={() => setPanel(panel === 'details' ? null : 'details')}
+        >
+          <StudioIcon name="chevron" size={16} /> Detalhes da referência
+        </button>
+      </div>
+      {panel === 'details' && (
+        <ReferenceDetail
+          detail={detail}
+          onUpdated={onUpdated}
+          onDeleted={() => onDeleted(detail.id)}
+        />
+      )}
+    </>
+  )
+}
+
+interface SongSessionProps extends Pick<SongStudioProps, 'detail' | 'onUpdated'> {
+  guideNotes: readonly PianoRollNote[]
+  guideSamples: readonly PianoRollPitchSample[]
+  guideStatus: string
+  notice: ReactNode
+  analysisAction: ReactNode
+}
+
+function SongSession({
+  detail,
+  guideNotes,
+  guideSamples,
+  guideStatus,
+  notice,
+  analysisAction,
+  onUpdated,
+}: SongSessionProps) {
+  const [initialPosition] = useState(() =>
+    firstPhraseTime(guideNotes, buildPitchSegments(guideSamples), detail.duration_seconds),
+  )
+  const session = useSongSession(
+    referenceAudioUrl(detail.id),
+    detail.duration_seconds,
+    initialPosition,
+  )
+  const [settings, setSettings] = useState(false)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selected = detail.note_sequence?.notes.find((note) => note.id === selectedId) ?? null
+  const playing = session.phase === 'playing'
+  const loading = session.phase === 'loading'
+  const opening = session.microphone === 'opening'
+  const capturing = session.microphoneActive
+
+  return (
+    <section className="studio-workspace" aria-label="Editor da voz de referência">
+      <div className="studio-transport">
+        <div className="studio-transport__playback">
+          <button
+            className="studio-action studio-action--primary studio-transport__play"
+            type="button"
+            onClick={() => (playing || loading ? session.pause() : void session.play())}
+          >
+            <StudioIcon name={playing || loading ? 'pause' : 'play'} />
+            <span>{playing ? 'Pausar' : loading ? 'Cancelar' : 'Reproduzir'}</span>
+          </button>
+          <button
+            className="studio-icon-button"
+            type="button"
+            onClick={session.stop}
+            title="Encerrar e voltar ao início"
+            aria-label="Encerrar e voltar ao início"
+          >
+            <StudioIcon name="stop" size={17} />
+          </button>
+          <div className="studio-transport__time" aria-label="Tempo de reprodução">
+            <strong>{formatStudioTime(session.position, true)}</strong>
+            <span>/</span>
+            <span>{formatStudioTime(session.duration)}</span>
+          </div>
+        </div>
+        <div className="studio-transport__inputs">
+          <label className="studio-volume" title="Volume da referência">
+            <StudioIcon name="volume" size={17} />
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={session.volume}
+              onChange={(event) => session.changeVolume(Number(event.currentTarget.value))}
+              aria-label="Volume da referência"
+              aria-valuetext={Math.round(session.volume * 100) + ' por cento'}
+            />
+          </label>
+          {analysisAction}
+          <button
+            className="studio-action studio-go-sing"
+            type="button"
+            aria-pressed={capturing}
+            onClick={() => {
+              setSettings(false)
+              session.toggleMicrophone()
+            }}
+          >
+            <StudioIcon name="mic" size={16} />
+            {opening ? 'Cancelar ativação' : capturing ? 'Encerrar canto' : 'Cantar junto'}
+          </button>
+          {capturing && !opening && (
+            <button
+              className="studio-icon-button"
+              type="button"
+              title="Ajustes do microfone"
+              aria-label="Ajustes do microfone"
+              aria-expanded={settings}
+              onClick={() => setSettings(!settings)}
+            >
+              <StudioIcon name="controls" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {capturing && settings && (
+        <div className="studio-settings">
+          <label className="field">
+            <span>Compensação adicional do microfone (ms)</span>
+            <input
+              type="number"
+              min={-250}
+              max={500}
+              step={5}
+              value={session.latencyMs}
+              disabled={playing || loading}
+              onChange={(event) =>
+                session.setLatencyMs(
+                  Math.max(-250, Math.min(500, event.currentTarget.valueAsNumber || 0)),
+                )
+              }
+            />
+          </label>
+          <p>
+            Use fones para evitar que a música entre no microfone. Com a faixa pausada, aumente a
+            compensação se a sua curva aparecer atrasada.
+          </p>
+          <button
+            className="studio-action"
+            type="button"
+            onClick={session.clearTake}
+            disabled={playing || loading || session.take.isEmpty()}
+          >
+            <StudioIcon name="reset" size={16} /> Limpar sua voz
+          </button>
+        </div>
+      )}
+      {loading && (
+        <p className="studio-message" role="status">
+          Carregando áudio da referência…
+        </p>
+      )}
+      {session.playbackError && (
+        <p className="studio-message studio-message--error" role="alert">
+          {session.playbackError}
+        </p>
+      )}
+      {session.microphoneError && (
+        <p className="studio-message studio-message--error" role="alert">
+          {session.microphoneError}
+        </p>
+      )}
+      {notice}
+
+      <StudioRoll
+        session={session}
+        guideNotes={guideNotes}
+        guideSamples={guideSamples}
+        editor={{
+          selectedId: selected?.id ?? null,
+          onSelect: setSelectedId,
+          inspector: (reading, time, inspecting) => (
+            <ReferenceNoteInspector
+              key={selected?.id ?? 'no-note'}
+              trackId={detail.id}
+              note={selected}
+              emptyReading={guideSamples.length ? 'Sem pitch neste instante.' : guideStatus}
+              reading={reading}
+              time={time}
+              inspecting={inspecting}
+              duration={session.duration}
+              loading={loading}
+              onAudition={(excerpt) => void session.play(excerpt)}
+              onUpdated={onUpdated}
+            />
+          ),
+        }}
+      />
+    </section>
+  )
+}

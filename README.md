@@ -2,12 +2,10 @@
 
 > Análise vocal e aprendizado musical: da gravação de voz ao piano roll.
 
-**Estado atual: Marco 2.1 concluído.** O Vocal Analyzer Lab grava pelo microfone
-ou importa WAV, MP3, FLAC, OGG e M4A/AAC, exibe a curva de frequência fundamental (F0)
-estimada pelo pYIN e permite baixar o áudio original e as notas em MIDI. Uma nota ou
-frequência de referência permite comparar a afinação. O backend também mantém um
-ambiente de avaliação reproduzível e uma **biblioteca local de músicas de referência**
-(áudio, metadados e notas esperadas) com API e interface próprias.
+A **Biblioteca** permite analisar uma música, selecionar notas e inspecionar a curva da
+voz de referência. O botão **Cantar junto** adiciona o traço do microfone ao mesmo editor.
+O **Laboratório** grava e analisa áudio com pYIN e exporta o áudio original
+e as notas em MIDI. As referências são armazenadas localmente.
 
 ## O problema
 
@@ -40,7 +38,9 @@ pytest, Ruff.
 **Ferramentas:** pnpm (frontend), uv (backend), oxlint + Prettier (frontend), Ruff
 (backend).
 
-**Planejadas (não instaladas):** CREPE, PyTorch, Demucs, PostgreSQL, SQLAlchemy, Tauri.
+**Opcional para a voz guia:** Demucs com PyTorch e TorchAudio em um ambiente separado.
+
+**Planejadas:** CREPE, PostgreSQL, SQLAlchemy, Tauri.
 
 Justificativas e versões em [docs/05-stack-tecnologica.md](docs/05-stack-tecnologica.md).
 
@@ -121,19 +121,42 @@ cd frontend
 pnpm dev
 ```
 
-Acesse <http://localhost:5173> e permita o uso do microfone ao clicar em **Gravar voz**.
-Cante uma nota sustentada por alguns segundos, clique em **Parar gravação** e ouça a
-captura. Você também pode escolher **Importar WAV**. Selecione a nota que tentou cantar
-ou informe uma frequência manual, escolha `fmax` e clique em **Analisar pitch**.
+Acesse <http://localhost:5173> para abrir a **Biblioteca**. Importe ou selecione uma música
+e use **Analisar voz**. Se já houver notas, a ação padrão gera somente o contorno vocal.
+Selecione uma nota para inspecionar frequência e cents ou ouvir um trecho em repetição.
+Clique na régua para reposicionar o áudio e arraste a janela na visão geral para inspecionar
+outra passagem.
 
-O resumo usa a mediana dos frames vozeados e mostra quanto ela difere da referência em
-cents. A confiança média descreve a probabilidade de vozeamento. O gráfico preserva
-as pausas e indica os frames sem vozeamento.
+Na Biblioteca, clique em **Cantar junto** para ativar o microfone e em **Reproduzir** para
+praticar. Use fones para evitar que o acompanhamento entre no microfone. **Encerrar canto**
+desativa a captura. Se a sua extensão estiver fora da região visível, **Enquadrar vozes**
+ajusta a altura da grade quando você escolher.
 
-Abra **Biblioteca** no topo da página (ou `http://localhost:5173/#library`) para importar
-uma música de referência, reproduzir o áudio, importar notas por MIDI, extrair a melodia,
-revisar/editar as notas e excluir com confirmação. O áudio fica em
-`backend/data/reference_audio/` e os metadados em `backend/data/vocal_analyzer.sqlite3`.
+O menu **Ajustes do microfone** oferece compensação adicional para atrasos do seu
+dispositivo. Com **Cantar junto** ativo, pausar a reprodução permite inspecionar a
+captura. Se você voltar no tempo e cantar novamente, a captura anterior é substituída
+a partir desse ponto.
+
+Para preparar a guia, use uma faixa que já contenha só voz, envie uma faixa vocal isolada
+da mesma versão e duração do acompanhamento ou use a separação com Demucs. Os detalhes
+da referência incluem edição de metadados, importação de MIDI e revisão de notas.
+O áudio fica em `backend/data/reference_audio/` e os metadados em
+`backend/data/vocal_analyzer.sqlite3`.
+
+### Separação automática de vocais
+
+Instale o Demucs 4 em um ambiente Python separado, com versões compatíveis de PyTorch
+e TorchAudio. Por exemplo, em um ambiente Python 3.12 para CPU:
+
+```bash
+python -m pip install torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install demucs==4.0.1 soundfile
+```
+
+Defina `VA_REFERENCE_DEMUCS_PYTHON` no `.env` do backend com o caminho absoluto do
+executável Python desse ambiente e reinicie o servidor. Na primeira separação o Demucs
+baixa o modelo `htdemucs`. O estúdio continua reproduzindo o áudio importado enquanto
+usa a voz isolada para extrair o contorno e as notas guia.
 
 ## Testes e qualidade
 
@@ -168,6 +191,7 @@ uv run ruff format --check .
 | Backend | `VA_REFERENCE_AUDIO_DIR` | `data/reference_audio` |
 | Backend | `VA_REFERENCE_MAX_AUDIO_BYTES` | `67108864` (64 MiB) |
 | Backend | `VA_REFERENCE_MAX_DURATION_SECONDS` | `600` |
+| Backend | `VA_REFERENCE_DEMUCS_PYTHON` | Opcional, caminho para o Python com Demucs |
 
 Copie os arquivos `.env.example` de cada camada para `.env`/`.env.local` quando precisar
 alterar algo. Os padrões funcionam sem nenhum arquivo.
@@ -218,8 +242,8 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 - API de referências (`/references`): criar, listar, consultar, editar metadados,
   consultar estado/notas, excluir, reproduzir o áudio, importar MIDI e extrair melodia.
 - Edição, remoção e revisão de notas esperadas antes do treino.
-- Tela **Biblioteca** (`#library`) para importar, reproduzir, extrair, revisar e excluir
-  referências.
+- **Biblioteca** (`#library`) para editar e inspecionar a voz de referência e cantar junto
+  com o microfone sobre a mesma grade durante a reprodução.
 - Testes automatizados do backend e validações do frontend.
 - Documentação técnica completa.
 
@@ -227,8 +251,8 @@ alterar algo. Os padrões funcionam sem nenhum arquivo.
 
 - Mitigação de erro de oitava e correção de pitch.
 - Usuários, autenticação e sincronização entre dispositivos.
-- Comparação, alinhamento, pontuação e treinamento completo.
-- Correção vocal e separação de fontes.
+- Pontuação e treinamento completo.
+- Correção vocal.
 - Aplicativo desktop.
 
 ## Licença

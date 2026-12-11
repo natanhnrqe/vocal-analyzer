@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createReference, getReference, listReferences } from '../../services/api/references'
 import type {
   ReferenceImportInput,
@@ -6,11 +6,13 @@ import type {
   ReferenceTrackSummary,
 } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
-import { ReferenceDetail } from './ReferenceDetail'
+import { SongStudio } from '../studio/SongStudio'
+import { StudioIcon } from '../studio/StudioIcon'
 import { ReferenceImportForm } from './ReferenceImportForm'
-import { ReferenceList } from './ReferenceList'
 import { summaryFromDetail } from './referenceFormat'
 import './LibraryPage.css'
+import '../studio/SongStudio.css'
+import './ReferenceEditor.css'
 
 export function LibraryPage() {
   const [tracks, setTracks] = useState<ReferenceTrackSummary[]>([])
@@ -26,6 +28,7 @@ export function LibraryPage() {
   const [showImport, setShowImport] = useState(false)
 
   function selectTrack(id: string | null) {
+    if (selectedIdRef.current === id) return
     selectedIdRef.current = id
     setSelectedId(id)
     setDetail(null)
@@ -105,134 +108,106 @@ export function LibraryPage() {
   async function handleCreate(input: ReferenceImportInput) {
     const created = await createReference(input)
     setShowImport(false)
+    setTracks((current) => [summaryFromDetail(created), ...current])
     selectTrack(created.id)
     setDetail(created)
     setDetailLoading(false)
     reloadList()
   }
 
-  function handleUpdated(updated: ReferenceTrackDetail) {
-    setDetail(updated)
+  const handleUpdated = useCallback((updated: ReferenceTrackDetail) => {
+    if (selectedIdRef.current === updated.id) setDetail(updated)
     setTracks((current) =>
       current.map((track) => (track.id === updated.id ? summaryFromDetail(updated) : track)),
     )
-  }
+  }, [])
 
-  function handleDeleted() {
-    selectTrack(null)
+  function handleDeleted(id: string) {
+    setTracks((current) => current.filter((track) => track.id !== id))
+    if (selectedIdRef.current === id) selectTrack(null)
     reloadList()
   }
 
   return (
-    <main className="library-page">
-      <header className="library-header">
-        <div>
-          <p className="library-eyebrow">Marco 2 · Biblioteca</p>
-          <h1>Músicas de referência</h1>
-          <p className="library-lead">
-            Organize os áudios de referência, importe MIDI ou extraia a melodia e revise as notas
-            esperadas. A reprodução sincronizada e a comparação com a sua voz entram nas próximas
-            etapas.
-          </p>
+    <main className="studio-page studio-page--library">
+      <header className="studio-page__heading">
+        <h1>Biblioteca</h1>
+        <div className="studio-page__library">
+          {tracks.length > 0 && (
+            <label className="studio-song-picker">
+              <span>Música de referência</span>
+              <select
+                value={selectedId ?? ''}
+                onChange={(event) => selectTrack(event.currentTarget.value || null)}
+              >
+                {selectedId === null && <option value="">Escolher música</option>}
+                {tracks.map((track) => (
+                  <option key={track.id} value={track.id}>
+                    {track.title}
+                    {track.artist ? ` — ${track.artist}` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            className="studio-action"
+            type="button"
+            aria-expanded={showImport}
+            onClick={() => setShowImport((open) => !open)}
+          >
+            <StudioIcon name={showImport ? 'chevron' : 'plus'} size={16} />
+            {showImport ? 'Fechar importação' : 'Importar áudio'}
+          </button>
         </div>
-        <button
-          type="button"
-          className="button button--primary"
-          aria-expanded={showImport}
-          onClick={() => setShowImport((open) => !open)}
-        >
-          {showImport ? 'Fechar importação' : 'Importar áudio'}
-        </button>
       </header>
 
       {showImport && (
         <ReferenceImportForm onCreate={handleCreate} onCancel={() => setShowImport(false)} />
       )}
 
-      <div className="library-layout">
-        <section className="library-panel" aria-labelledby="library-list-title">
-          <header className="library-panel__header">
-            <h2 id="library-list-title">Biblioteca</h2>
-            <span className="library-panel__count">
-              {tracks.length} {tracks.length === 1 ? 'música' : 'músicas'}
-            </span>
-          </header>
-
-          {listLoading && (
-            <p className="library-status" role="status">
-              Carregando a biblioteca…
-            </p>
-          )}
-
-          {!listLoading && listError && (
-            <div className="library-error" role="alert">
-              <p>{listError}</p>
-              <button type="button" className="button button--ghost" onClick={reloadList}>
-                Tentar novamente
-              </button>
-            </div>
-          )}
-
-          {!listLoading && !listError && (
-            <ReferenceList tracks={tracks} selectedId={selectedId} onSelect={selectTrack} />
-          )}
-
-          {!listLoading && !listError && tracks.length === 0 && (
-            <button
-              type="button"
-              className="button button--primary library-empty__action"
-              onClick={() => setShowImport(true)}
-            >
-              Importar a primeira música
-            </button>
-          )}
+      {listError && (
+        <div className="studio-notice" role="alert">
+          <p>{listError}</p>
+          <button type="button" className="studio-action" onClick={reloadList}>
+            Tentar novamente
+          </button>
+        </div>
+      )}
+      {detailError && (
+        <div className="studio-notice" role="alert">
+          <p>{detailError}</p>
+          <button type="button" className="studio-action" onClick={reloadDetail}>
+            Tentar novamente
+          </button>
+        </div>
+      )}
+      {!detail && (listLoading || detailLoading) && (
+        <p className="studio-notice" role="status">
+          Carregando músicas…
+        </p>
+      )}
+      {!listLoading && !listError && tracks.length === 0 && !showImport && (
+        <section className="studio-welcome">
+          <StudioIcon name="wave" size={34} />
+          <h2>Importe uma música para começar</h2>
+          <button
+            className="studio-action studio-action--primary"
+            type="button"
+            onClick={() => setShowImport(true)}
+          >
+            <StudioIcon name="plus" size={16} /> Importar áudio
+          </button>
         </section>
-
-        <section
-          className="library-panel library-panel--detail"
-          aria-label="Detalhes da referência"
-        >
-          {!selectedId && !detailLoading && (
-            <p className="library-empty">
-              Selecione uma música da biblioteca para ver detalhes, editar metadados ou excluir a
-              referência.
-            </p>
-          )}
-
-          {selectedId && detailLoading && (
-            <p className="library-status" role="status">
-              Carregando detalhes…
-            </p>
-          )}
-
-          {selectedId && !detailLoading && detailError && (
-            <div className="library-error" role="alert">
-              <p>{detailError}</p>
-              <div className="library-error__actions">
-                <button type="button" className="button button--ghost" onClick={reloadDetail}>
-                  Tentar novamente
-                </button>
-                <button
-                  type="button"
-                  className="button button--ghost"
-                  onClick={() => selectTrack(null)}
-                >
-                  Fechar detalhes
-                </button>
-              </div>
-            </div>
-          )}
-
-          {selectedId && !detailLoading && !detailError && detail && (
-            <ReferenceDetail
-              key={detail.id}
-              detail={detail}
-              onUpdated={handleUpdated}
-              onDeleted={handleDeleted}
-            />
-          )}
-        </section>
-      </div>
+      )}
+      {detail && detail.id === selectedId && (
+        <SongStudio
+          key={detail.id}
+          detail={detail}
+          onUpdated={handleUpdated}
+          onDeleted={handleDeleted}
+        />
+      )}
     </main>
   )
 }

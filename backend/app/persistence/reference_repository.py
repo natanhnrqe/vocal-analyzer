@@ -150,6 +150,16 @@ class SqliteReferenceRepository:
             )
         return cursor.rowcount > 0
 
+    def update_processing_status(
+        self, track_id: str, status: ProcessingStatus, updated_at: datetime
+    ) -> bool:
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE reference_tracks SET processing_status = ?, updated_at = ? WHERE id = ?",
+                (str(status), updated_at.isoformat(), track_id),
+            )
+        return cursor.rowcount > 0
+
     def delete(self, track_id: str) -> bool:
         with self._connection() as connection:
             cursor = connection.execute("DELETE FROM reference_tracks WHERE id = ?", (track_id,))
@@ -163,6 +173,8 @@ class SqliteReferenceRepository:
         updated_at: datetime,
         pitch_trajectory: PitchTrajectory | None = None,
         replace_pitch_trajectory: bool = False,
+        processing_status: ProcessingStatus | None = None,
+        data_source: DataSource | None = None,
     ) -> bool:
         """Substitui a sequência de notas (usado pela extração futura).
 
@@ -181,16 +193,43 @@ class SqliteReferenceRepository:
             )
             self._insert_note_sequence(connection, track_id, sequence)
             if replace_pitch_trajectory:
-                connection.execute(
-                    "DELETE FROM reference_pitch_trajectories WHERE track_id = ?", (track_id,)
-                )
-                if pitch_trajectory is not None:
-                    self._insert_pitch_trajectory(connection, track_id, pitch_trajectory)
+                self._replace_pitch_trajectory(connection, track_id, pitch_trajectory)
             connection.execute(
-                "UPDATE reference_tracks SET updated_at = ? WHERE id = ?",
-                (updated_at.isoformat(), track_id),
+                """
+                UPDATE reference_tracks
+                SET updated_at = ?, processing_status = COALESCE(?, processing_status),
+                    data_source = COALESCE(?, data_source)
+                WHERE id = ?
+                """,
+                (updated_at.isoformat(), processing_status, data_source, track_id),
             )
         return True
+
+    def replace_pitch_trajectory(self, track_id: str, trajectory: PitchTrajectory) -> bool:
+        """Grava a análise de F0 sem alterar a sequência nem o estado da referência."""
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if (
+                connection.execute(
+                    "SELECT 1 FROM reference_tracks WHERE id = ?", (track_id,)
+                ).fetchone()
+                is None
+            ):
+                return False
+            self._replace_pitch_trajectory(connection, track_id, trajectory)
+        return True
+
+    def _replace_pitch_trajectory(
+        self,
+        connection: sqlite3.Connection,
+        track_id: str,
+        trajectory: PitchTrajectory | None,
+    ) -> None:
+        connection.execute(
+            "DELETE FROM reference_pitch_trajectories WHERE track_id = ?", (track_id,)
+        )
+        if trajectory is not None:
+            self._insert_pitch_trajectory(connection, track_id, trajectory)
 
     def get_pitch_trajectory(self, track_id: str) -> PitchTrajectory | None:
         """Carrega o contorno de F0 persistido, se existir."""

@@ -82,10 +82,40 @@ export async function importReferenceMidi(id: string, midi: File): Promise<Refer
   )
 }
 
-export function extractReferenceNotes(id: string): Promise<ReferenceTrackDetail> {
-  return apiRequest<ReferenceTrackDetail>(
-    `${REFERENCES_PATH}/${encodeURIComponent(id)}/notes/extract`,
-    { method: 'POST' },
+export type ReferenceVocalSource = 'track' | 'separate' | 'stem'
+
+export function getReferenceExtractionConfig(): Promise<{ separation_available: boolean }> {
+  return apiRequest(`${REFERENCES_PATH}/extraction-config`)
+}
+
+export function extractReferenceNotes(
+  id: string,
+  source: ReferenceVocalSource = 'track',
+  vocal?: File,
+): Promise<ReferenceTrackDetail> {
+  return analyzeReferenceVocal(id, 'notes/extract', source, vocal)
+}
+
+export function extractReferencePitchTrajectory(
+  id: string,
+  source: ReferenceVocalSource = 'track',
+  vocal?: File,
+): Promise<ReferencePitchTrajectory> {
+  return analyzeReferenceVocal(id, 'pitch-trajectory', source, vocal)
+}
+
+function analyzeReferenceVocal<T>(
+  id: string,
+  endpoint: 'notes/extract' | 'pitch-trajectory',
+  source: ReferenceVocalSource,
+  vocal?: File,
+): Promise<T> {
+  const query = source === 'track' ? '' : `?source=${source}`
+  const body = vocal ? new FormData() : undefined
+  if (vocal) body?.append('vocal', vocal)
+  return apiRequest<T>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/${endpoint}${query}`,
+    { method: 'POST', body },
     EXTRACTION_TIMEOUT_MS,
   )
 }
