@@ -301,6 +301,92 @@ class ReferenceNoteSequence:
 
 
 @dataclass(frozen=True, slots=True)
+class PitchSample:
+    """Uma amostra do contorno de F0 do áudio de referência.
+
+    ``frequency_hz`` nulo marca um frame analisado sem pitch válido (silêncio,
+    ruído ou consoante). A amostra continua existindo para que a lacuna tenha
+    posição temporal explícita: nenhuma frequência é inventada.
+    """
+
+    time_seconds: float
+    frequency_hz: float | None
+    confidence: float
+
+    def __post_init__(self) -> None:
+        time_seconds = _require_finite(self.time_seconds, "time_seconds")
+        if time_seconds < 0:
+            raise ReferenceValidationError("time_seconds não pode ser negativo.")
+        object.__setattr__(self, "time_seconds", time_seconds)
+
+        confidence = _require_finite(self.confidence, "confidence")
+        if not 0.0 <= confidence <= 1.0:
+            raise ReferenceValidationError("confidence deve estar entre 0 e 1.")
+        object.__setattr__(self, "confidence", confidence)
+
+        if self.frequency_hz is not None:
+            frequency = _require_finite(self.frequency_hz, "frequency_hz")
+            if frequency <= 0:
+                raise ReferenceValidationError("frequency_hz deve ser positivo.")
+            object.__setattr__(self, "frequency_hz", frequency)
+
+    @property
+    def voiced(self) -> bool:
+        return self.frequency_hz is not None
+
+
+@dataclass(frozen=True, slots=True)
+class PitchTrajectory:
+    """Contorno de F0 completo preservado junto à referência.
+
+    As amostras ficam em ordem temporal estritamente crescente e mantêm a
+    resolução original do analisador. O domínio não arredonda frequências nem
+    converte para MIDI: a trajetória é a série de F0, não uma sequência de
+    notas.
+    """
+
+    samples: tuple[PitchSample, ...] = ()
+    source: DataSource = DataSource.AUDIO_EXTRACTION
+    extraction_method: str | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        samples = tuple(self.samples)
+        if any(not isinstance(sample, PitchSample) for sample in samples):
+            raise ReferenceValidationError("samples deve conter apenas PitchSample.")
+
+        previous_time = -1.0
+        for sample in samples:
+            if sample.time_seconds <= previous_time:
+                raise ReferenceValidationError(
+                    "samples deve estar em ordem temporal estritamente crescente."
+                )
+            previous_time = sample.time_seconds
+
+        if not isinstance(self.source, DataSource):
+            raise ReferenceValidationError("source deve ser um DataSource.")
+        object.__setattr__(self, "samples", samples)
+        object.__setattr__(
+            self,
+            "extraction_method",
+            _optional_text(self.extraction_method, "extraction_method", max_length=120),
+        )
+        object.__setattr__(self, "created_at", _require_datetime(self.created_at, "created_at"))
+
+    @property
+    def duration_seconds(self) -> float:
+        return self.samples[-1].time_seconds if self.samples else 0.0
+
+    @property
+    def voiced_samples(self) -> tuple[PitchSample, ...]:
+        return tuple(sample for sample in self.samples if sample.voiced)
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.samples
+
+
+@dataclass(frozen=True, slots=True)
 class ReferenceTrack:
     """Música de referência: áudio, metadados musicais e notas esperadas."""
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.reference.models import (
     DataSource,
+    PitchTrajectory,
     ProcessingStatus,
     ReferenceAudio,
     ReferenceNote,
@@ -168,6 +169,48 @@ class ReferenceTrackListModel(BaseModel):
 
     items: list[ReferenceTrackSummaryModel]
     total: int
+
+
+class ReferencePitchSampleModel(BaseModel):
+    """Amostra de F0 com posição temporal e confiança originais."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    time_seconds: float = Field(ge=0)
+    frequency_hz: float | None = Field(default=None, gt=0)
+    confidence: float = Field(ge=0, le=1)
+
+
+class ReferencePitchTrajectoryModel(BaseModel):
+    """Contorno vocal contínuo associado ao áudio da referência."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    samples: list[ReferencePitchSampleModel]
+    duration_seconds: float
+    voiced_sample_count: int
+    source: DataSource
+    extraction_method: str | None
+    created_at: datetime
+
+    @classmethod
+    def from_domain(cls, trajectory: PitchTrajectory) -> ReferencePitchTrajectoryModel:
+        samples = trajectory.samples
+        return cls(
+            samples=[
+                ReferencePitchSampleModel(
+                    time_seconds=sample.time_seconds,
+                    frequency_hz=sample.frequency_hz,
+                    confidence=sample.confidence,
+                )
+                for sample in samples
+            ],
+            duration_seconds=trajectory.duration_seconds,
+            voiced_sample_count=sum(1 for sample in samples if sample.voiced),
+            source=trajectory.source,
+            extraction_method=trajectory.extraction_method,
+            created_at=trajectory.created_at,
+        )
 
 
 class ReferenceMetadataUpdate(BaseModel):

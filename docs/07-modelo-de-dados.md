@@ -300,6 +300,8 @@ continua futura.
 - `song(title)`.
 - `user(email)` único.
 
-Os índices da biblioteca (`reference_tracks`, `reference_audio`, sequência e
-`reference_notes(track_id, start_seconds)`) já existem na migração 1. Os demais continuam
+Os índices da biblioteca (`reference_tracks`, `reference_audio`, sequência,
+`reference_notes(track_id, start_seconds)`) já existem na migração 1. A migração 2
+acrescenta `reference_pitch_trajectories`, `reference_pitch_samples` e o índice
+`reference_pitch_samples(track_id, time_seconds)` para o contorno vocal. Os demais continuam
 previstos; usuários, projetos e análises ainda não foram implementados.

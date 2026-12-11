@@ -59,6 +59,23 @@ export interface ReferenceTrackDetail extends ReferenceTrackSummary {
   note_sequence: ReferenceNoteSequence | null
 }
 
+/** Uma amostra do contorno de F0; `frequency_hz` nulo é uma lacuna. */
+export interface ReferencePitchSample {
+  time_seconds: number
+  frequency_hz: number | null
+  confidence: number
+}
+
+/** Trajetória vocal contínua associada ao áudio da referência. */
+export interface ReferencePitchTrajectory {
+  samples: ReferencePitchSample[]
+  duration_seconds: number
+  voiced_sample_count: number
+  source: DataSource
+  extraction_method: string | null
+  created_at: string
+}
+
 export interface ReferenceTrackList {
   items: ReferenceTrackSummary[]
   total: number

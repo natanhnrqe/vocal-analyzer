@@ -3,6 +3,13 @@
 export const SEMITONES_PER_OCTAVE = 12
 export const MIDI_MIN = 0
 export const MIDI_MAX = 127
+export const A4_FREQUENCY_HZ = 440
+export const A4_MIDI = 69
+
+/** Abaixo disso a trajetória é desenhada como região de baixa confiança. */
+export const STRONG_CONFIDENCE = 0.5
+/** Confiança mínima para a trajetória influenciar a faixa vertical do roll. */
+export const TRAJECTORY_RANGE_MIN_CONFIDENCE = 0.2
 
 export const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'] as const
 
@@ -31,6 +38,31 @@ export interface PianoRollNote {
   tone?: PianoRollTone
   label?: string
   dashed?: boolean
+}
+
+/** Amostra de F0 vinda da API; `frequencyHz` nulo é uma lacuna explícita. */
+export interface PianoRollPitchSample {
+  timeSeconds: number
+  frequencyHz: number | null
+  confidence: number
+}
+
+/** Amostra convertida para pitch contínuo (MIDI fracionário, sem arredondar). */
+export interface PianoRollPitchPoint {
+  timeSeconds: number
+  frequencyHz: number
+  pitch: number
+  confidence: number
+}
+
+/** Trecho contínuo de pitch; lacunas separam trechos diferentes. */
+export type PianoRollPitchSegment = PianoRollPitchPoint[]
+
+export type PitchConfidenceBand = 'strong' | 'weak'
+
+export interface PitchStroke {
+  band: PitchConfidenceBand
+  points: Array<{ x: number; y: number }>
 }
 
 export interface PianoRollRange {
@@ -101,16 +133,27 @@ export function midiToNoteLabel(midi: number): string {
   return NOTE_NAMES[pitchClass(rounded)] + (Math.floor(rounded / SEMITONES_PER_OCTAVE) - 1)
 }
 
-/** Faixa vertical que cobre todas as notas, com uma pequena margem. */
-export function rollRange(notes: readonly PianoRollNote[]): PianoRollRange {
-  if (notes.length === 0) return { minMidi: 55, maxMidi: 72 }
-
+/** Faixa vertical que cobre notas e, opcionalmente, a trajetória visível. */
+export function rollRange(
+  notes: readonly PianoRollNote[],
+  extraPitches: readonly number[] = [],
+): PianoRollRange {
   let lowest = MIDI_MAX
   let highest = MIDI_MIN
+  let found = false
   for (const note of notes) {
     lowest = Math.min(lowest, note.midi)
     highest = Math.max(highest, note.midi)
+    found = true
   }
+  for (const pitch of extraPitches) {
+    if (!Number.isFinite(pitch)) continue
+    lowest = Math.min(lowest, Math.round(pitch))
+    highest = Math.max(highest, Math.round(pitch))
+    found = true
+  }
+
+  if (!found) return { minMidi: 55, maxMidi: 72 }
 
   let minMidi = Math.max(MIDI_MIN, Math.floor(lowest) - 2)
   let maxMidi = Math.min(MIDI_MAX, Math.ceil(highest) + 2)
@@ -158,6 +201,17 @@ export function createPianoRollLayout(
 
 export function midiToY(midi: number, layout: PianoRollLayout): number {
   return layout.top + (layout.maxMidi + 0.5 - midi) * layout.rowHeight
+}
+
+/** Converte Hz em MIDI contínuo; valores inválidos viram NaN e são ignorados. */
+export function frequencyToPitch(frequencyHz: number): number {
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) return Number.NaN
+  return A4_MIDI + SEMITONES_PER_OCTAVE * Math.log2(frequencyHz / A4_FREQUENCY_HZ)
+}
+
+/** Posição vertical de um pitch contínuo, na mesma escala dos blocos. */
+export function pitchToY(pitch: number, layout: PianoRollLayout): number {
+  return layout.top + (layout.maxMidi + 0.5 - pitch) * layout.rowHeight
 }
 
 export function timeToX(seconds: number, layout: PianoRollLayout): number {
@@ -240,6 +294,217 @@ export function visibleNotes(
   endSeconds: number,
 ): PianoRollNote[] {
   return notes.filter((note) => note.endSeconds >= startSeconds && note.startSeconds <= endSeconds)
+}
+
+/**
+ * Agrupa as amostras em trechos contínuos. Frequência nula ou valor inválido
+ * encerram o trecho, então lacunas nunca são ligadas artificialmente por uma
+ * linha. Amostras fora de ordem temporal são descartadas em vez de desenhar
+ * uma linha para trás.
+ */
+export function buildPitchSegments(
+  samples: readonly PianoRollPitchSample[],
+): PianoRollPitchSegment[] {
+  const segments: PianoRollPitchSegment[] = []
+  let current: PianoRollPitchSegment = []
+
+  for (const sample of samples) {
+    const pitch = sample.frequencyHz === null ? Number.NaN : frequencyToPitch(sample.frequencyHz)
+    const valid =
+      Number.isFinite(pitch) && Number.isFinite(sample.timeSeconds) && sample.timeSeconds >= 0
+
+    if (!valid) {
+      if (current.length > 0) {
+        segments.push(current)
+        current = []
+      }
+      continue
+    }
+
+    if (current.length > 0 && sample.timeSeconds <= current[current.length - 1].timeSeconds) {
+      continue
+    }
+
+    current.push({
+      timeSeconds: sample.timeSeconds,
+      frequencyHz: sample.frequencyHz as number,
+      pitch,
+      confidence: clamp(Number.isFinite(sample.confidence) ? sample.confidence : 0, 0, 1),
+    })
+  }
+
+  if (current.length > 0) segments.push(current)
+  return segments
+}
+
+/** Primeiro índice cujo tempo é maior que `seconds`. */
+function upperBoundTime(points: readonly PianoRollPitchPoint[], seconds: number): number {
+  let low = 0
+  let high = points.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (points[middle].timeSeconds <= seconds) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+/**
+ * Recorta cada trecho à janela visível, mantendo um ponto de folga em cada
+ * extremidade para a linha entrar e sair pela borda.
+ */
+export function visiblePitchSegments(
+  segments: readonly PianoRollPitchSegment[],
+  startSeconds: number,
+  endSeconds: number,
+): PianoRollPitchSegment[] {
+  const visible: PianoRollPitchSegment[] = []
+  for (const segment of segments) {
+    if (segment.length === 0) continue
+    if (segment[segment.length - 1].timeSeconds < startSeconds) continue
+    if (segment[0].timeSeconds > endSeconds) continue
+
+    const from = Math.max(0, upperBoundTime(segment, startSeconds) - 1)
+    const to = Math.min(segment.length, upperBoundTime(segment, endSeconds) + 1)
+    if (to > from) visible.push(segment.slice(from, to))
+  }
+  return visible
+}
+
+/**
+ * Reduz a trajetória para no máximo ~4 pontos por coluna de pixel, mantendo o
+ * primeiro, o último, o menor e o maior pitch de cada coluna. É apenas
+ * renderização: a série persistida permanece intacta.
+ */
+export function decimatePitchSegment(
+  points: readonly PianoRollPitchPoint[],
+  startSeconds: number,
+  endSeconds: number,
+  pixelWidth: number,
+): PianoRollPitchPoint[] {
+  const width = Math.floor(pixelWidth)
+  if (points.length <= 2 || width <= 0 || points.length <= width * 2) {
+    return points.slice()
+  }
+
+  const span = Math.max(1e-9, endSeconds - startSeconds)
+  const output: PianoRollPitchPoint[] = []
+  let index = 0
+
+  while (index < points.length) {
+    const bucket = Math.floor(((points[index].timeSeconds - startSeconds) / span) * width)
+    let end = index + 1
+    while (
+      end < points.length &&
+      Math.floor(((points[end].timeSeconds - startSeconds) / span) * width) === bucket
+    ) {
+      end += 1
+    }
+
+    const group = points.slice(index, end)
+    if (group.length <= 4) {
+      output.push(...group)
+    } else {
+      let lowest = group[0]
+      let highest = group[0]
+      for (const point of group) {
+        if (point.pitch < lowest.pitch) lowest = point
+        if (point.pitch > highest.pitch) highest = point
+      }
+      const picks = new Set([group[0], lowest, highest, group[group.length - 1]])
+      output.push(...[...picks].sort((left, right) => left.timeSeconds - right.timeSeconds))
+    }
+    index = end
+  }
+
+  return output
+}
+
+/**
+ * Converte os trechos visíveis em traçados de tela, separando confiança alta e
+ * baixa em faixas distintas. Usa `timeToX`/`pitchToY`, o mesmo sistema de
+ * coordenadas dos blocos.
+ */
+export function buildPitchStrokes(
+  segments: readonly PianoRollPitchSegment[],
+  layout: PianoRollLayout,
+): PitchStroke[] {
+  const strokes: PitchStroke[] = []
+
+  for (const segment of visiblePitchSegments(segments, layout.startSeconds, layout.endSeconds)) {
+    const points = decimatePitchSegment(
+      segment,
+      layout.startSeconds,
+      layout.endSeconds,
+      layout.plotWidth,
+    )
+    let current: PitchStroke | null = null
+    let previous: { x: number; y: number } | null = null
+
+    for (const point of points) {
+      const band: PitchConfidenceBand = point.confidence >= STRONG_CONFIDENCE ? 'strong' : 'weak'
+      const screen = { x: timeToX(point.timeSeconds, layout), y: pitchToY(point.pitch, layout) }
+      if (current === null || current.band !== band) {
+        current = { band, points: previous === null ? [] : [previous] }
+        strokes.push(current)
+      }
+      current.points.push(screen)
+      previous = screen
+    }
+  }
+
+  return strokes
+}
+
+/** Pontos da trajetória que devem participar da faixa vertical do roll. */
+export function trajectoryRangePitches(segments: readonly PianoRollPitchSegment[]): number[] {
+  const pitches: number[] = []
+  for (const segment of segments) {
+    for (const point of segment) {
+      if (point.confidence >= TRAJECTORY_RANGE_MIN_CONFIDENCE) pitches.push(point.pitch)
+    }
+  }
+  return pitches
+}
+
+/**
+ * Amostra de pitch vigente no instante do playhead. Não devolve nada durante
+ * lacunas nem depois de `toleranceSeconds`, para não manter uma nota antiga
+ * como se ainda estivesse sendo cantada.
+ */
+export function pitchAtTime(
+  segments: readonly PianoRollPitchSegment[],
+  seconds: number,
+  toleranceSeconds = 0.1,
+): PianoRollPitchPoint | null {
+  let best: PianoRollPitchPoint | null = null
+  for (const segment of segments) {
+    if (segment.length === 0 || segment[0].timeSeconds > seconds) continue
+    const index = upperBoundTime(segment, seconds) - 1
+    if (index < 0) continue
+    const point = segment[index]
+    if (best === null || point.timeSeconds > best.timeSeconds) best = point
+  }
+  if (best === null || seconds - best.timeSeconds > toleranceSeconds) return null
+  return best
+}
+
+export interface PitchReading {
+  label: string
+  frequencyHz: number
+  cents: number
+  confidence: number
+}
+
+/** Descreve a nota mais próxima e o desvio em cents do pitch contínuo. */
+export function describePitch(point: PianoRollPitchPoint): PitchReading {
+  const nearest = Math.round(point.pitch)
+  return {
+    label: midiToNoteLabel(nearest),
+    frequencyHz: point.frequencyHz,
+    cents: (point.pitch - nearest) * 100,
+    confidence: point.confidence,
+  }
 }
 
 /** Zoom padrão: o trecho executado ou os primeiros 30 segundos. */

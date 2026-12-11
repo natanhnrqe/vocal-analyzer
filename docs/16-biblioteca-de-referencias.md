@@ -133,7 +133,26 @@ forma estável por início, voz, altura, fim e id. Regras importantes:
 - **Sobreposição é permitida**, inclusive entre vozes, para não impedir polifonia futura.
 - Uma sequência vazia tem duração 0.
 
-### 3.5 Enums
+### 3.5 `PitchSample` e `PitchTrajectory`
+
+A trajetória vocal é uma série temporal de F0, **separada** da sequência de notas. Ela
+existe para mostrar o contorno contínuo que o detector ouviu, sem interferir na
+segmentação nem arredondar frequências para MIDI.
+
+`PitchSample`:
+
+| Campo | Regra |
+| --- | --- |
+| `time_seconds` | Finito, `>= 0`; posição do frame analisado. |
+| `frequency_hz` | Finito e `> 0`, ou `None` para um frame sem pitch válido. |
+| `confidence` | 0–1. |
+
+`PitchTrajectory` agrupa amostras em ordem temporal **estritamente crescente**, com
+`source`, `extraction_method` e `created_at`. As propriedades `duration_seconds`,
+`voiced_samples` e `is_empty` são derivadas. Um frame com `frequency_hz = None`
+permanece na série como lacuna explícita: nenhuma frequência é inventada.
+
+### 3.6 Enums
 
 | Enum | Valores |
 | --- | --- |
@@ -162,6 +181,8 @@ erDiagram
     reference_tracks ||--o| reference_audio : "1:1"
     reference_tracks ||--o| reference_note_sequences : "1:1"
     reference_note_sequences ||--o{ reference_notes : "1:N"
+    reference_tracks ||--o| reference_pitch_trajectories : "1:1"
+    reference_pitch_trajectories ||--o{ reference_pitch_samples : "1:N"
 
     reference_tracks {
         text id PK
@@ -205,16 +226,32 @@ erDiagram
         text source
         int voice
     }
+    reference_pitch_trajectories {
+        text track_id PK,FK
+        text source
+        text extraction_method
+        text created_at
+    }
+    reference_pitch_samples {
+        text track_id PK,FK
+        int position PK
+        real time_seconds
+        real frequency_hz
+        real confidence
+    }
 ```
 
 Integridade:
 
-- `ON DELETE CASCADE` em áudio, sequência e notas. Excluir a referência remove tudo.
+- `ON DELETE CASCADE` em áudio, sequência, notas, trajetória e amostras. Excluir a
+  referência remove tudo.
 - `CHECK` reproduz as invariantes do domínio (tamanho/duração positivos, MIDI 0–127,
-  `end > start`, confiança 0–1, canais 1–2).
+  `end > start`, confiança 0–1, canais 1–2, Hz nulo ou positivo).
 - Índice `reference_notes(track_id, start_seconds)` para leitura ordenada.
+- Índice `reference_pitch_samples(track_id, time_seconds)` para a trajetória.
 - O repositório grava a sequência e as notas em uma única transação; `position`
-  preserva a ordem.
+  preserva a ordem. Na extração, notas e trajetória são substituídas na **mesma
+  transação**; editar uma nota não apaga o contorno.
 
 ### 4.3 Recuperação após reinício
 
@@ -272,6 +309,7 @@ Prefixo: `/references`. Os contratos Pydantic ficam em `app/schemas/reference.py
 | `GET` | `/references/{id}/status` | Consulta o estado de processamento. |
 | `PUT` | `/references/{id}/status` | Atualiza o estado de processamento. |
 | `GET` | `/references/{id}/notes` | Consulta a sequência de notas esperadas. |
+| `GET` | `/references/{id}/pitch-trajectory` | Consulta o contorno de F0 contínuo (`null` se não existir). |
 | `POST` | `/references/{id}/notes/midi` | Importa MIDI e substitui as notas (multipart `midi`). |
 | `POST` | `/references/{id}/notes/extract` | Extrai a melodia do áudio armazenado. |
 | `PATCH` | `/references/{id}/notes/{note_id}` | Atualiza MIDI, início, fim, confiança ou voz de uma nota. |
@@ -308,8 +346,10 @@ A sequência anterior é substituída, fica com `source = midi_import`,
 executa o mesmo pYIN + segmentação do laboratório. A referência passa por `processing`;
 no sucesso, a sequência fica com `source = audio_extraction`,
 `validation_state = needs_review` e `extraction_method` registra a versão do analisador.
-Se nenhuma nota estável for detectada, a referência fica `failed` e a API devolve
-`422 reference_extraction_empty`.
+A **trajetória vocal completa** (todos os frames de F0, inclusive lacunas) é persistida
+na mesma transação; o endpoint de detalhe continua leve e o frontend busca o contorno
+separadamente. Se nenhuma nota estável for detectada, a referência fica `failed` e a API
+devolve `422 reference_extraction_empty`.
 
 A extração é **síncrona**: ocupa uma thread do servidor e pode demorar em músicas longas.
 O frontend usa timeout de 15 minutos para essa chamada.
@@ -543,6 +583,15 @@ pnpm build
   cancelamento nem progresso em tempo real.
 - pYIN + segmentação são uma heurística: oitavas, vibrato extremo, ruído e instrumentos
   podem gerar notas erradas. A revisão manual existe justamente por isso.
+- A trajetória mostra o F0 contínuo, mas **não corrige** o detector: saltos de oitava e
+  frames de baixa confiança aparecem como estão (atenuados/tracejados). Ela é uma camada
+  de leitura, não uma nova segmentação.
+- A trajetória é carregada inteira no navegador (≈2 MiB para uma música de 4 min, ~20 mil
+  amostras). O recorte e a decimação acontecem só no desenho; gravações muito longas ainda
+  ocupam memória proporcional à duração.
+- Referências antigas, sem extração após a migração 2, não têm trajetória: o piano roll
+  mostra apenas os blocos de notas, sem erro.
+- O contorno é persistido em tabela própria; ele **não** é reenviado a cada edição de nota.
 - O MIDI importado não é alinhado ao áudio; a interface não valida se as durações
   coincidem.
 - Não é possível adicionar ou dividir notas pela interface; é preciso reimportar MIDI,
@@ -574,7 +623,7 @@ pnpm build
 - A interface não tem testes de DOM (o projeto não possui biblioteca de testes de
   componentes); só as funções puras e o cliente HTTP são testados.
 
-## 10. Próximos passos (Marco 2.6+)
+## 10. Próximos passos (Marco 2.7+)
 
 1. **Reprodução sincronizada com a captura** e compensação de latência do dispositivo, para
    treinar cantando junto com a referência.
@@ -603,15 +652,20 @@ schema, evitando migrações estruturais nessas etapas.
 6. Edite uma nota (MIDI, início, fim ou confiança), remova outra e marque a sequência como
    revisada; o estado deve virar “Concluída”.
 7. Em outra referência, use **Extrair melodia do áudio** e confirme que as notas aparecem
-   com origem “Extração de áudio”.
-8. Abra os detalhes, edite título e artista e confirme a atualização na lista.
-9. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
-   o nome enviado não virou caminho.
-10. Reinicie o backend e recarregue a página: a referência e as notas devem continuar lá.
-11. Em **Comparar sua execução**, grave um trecho curto cantando as notas da referência (ou
+   com origem “Extração de áudio”. A linha ciano da trajetória deve aparecer junto aos
+   blocos; trechos de baixa confiança ficam tracejados e lacunas não são ligadas.
+8. Reproduza a referência e confira o readout no canto do piano roll (nota, Hz e cents)
+   acompanhando o playhead; em silêncio deve mostrar “Sem pitch detectado”. Edite uma
+   nota e confirme que a trajetória permanece.
+9. Abra os detalhes, edite título e artista e confirme a atualização na lista.
+10. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
+    o nome enviado não virou caminho.
+11. Reinicie o backend e recarregue a página: a referência, as notas e a trajetória devem
+    continuar lá.
+12. Em **Comparar sua execução**, grave um trecho curto cantando as notas da referência (ou
     importe um WAV) e clique em **Comparar execução**. Confira a pontuação, o mapa com as
     notas coloridas por veredito e a tabela por nota. Cante uma oitava acima de propósito e
     confirme o veredito “Oitava”.
-12. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
-13. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
-    MIDI, extração, notas, revisão, comparação e status.
+13. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
+14. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
+    MIDI, extração, notas, trajetória, revisão, comparação e status.

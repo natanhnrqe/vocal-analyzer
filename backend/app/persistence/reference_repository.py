@@ -16,6 +16,8 @@ from pathlib import Path
 from app.persistence.database import connect_database, initialize_database
 from app.reference.models import (
     DataSource,
+    PitchSample,
+    PitchTrajectory,
     ProcessingStatus,
     ReferenceAudio,
     ReferenceNote,
@@ -154,9 +156,20 @@ class SqliteReferenceRepository:
         return cursor.rowcount > 0
 
     def replace_note_sequence(
-        self, track_id: str, sequence: ReferenceNoteSequence, *, updated_at: datetime
+        self,
+        track_id: str,
+        sequence: ReferenceNoteSequence,
+        *,
+        updated_at: datetime,
+        pitch_trajectory: PitchTrajectory | None = None,
+        replace_pitch_trajectory: bool = False,
     ) -> bool:
-        """Substitui a sequência de notas (usado pela extração futura)."""
+        """Substitui a sequência de notas (usado pela extração futura).
+
+        Quando ``replace_pitch_trajectory`` é verdadeiro, a trajetória vocal é
+        substituída na mesma transação: isso mantém notas e trajetória
+        consistentes e evita que uma edição de nota apague o contorno.
+        """
         with self._connection() as connection:
             exists = connection.execute(
                 "SELECT 1 FROM reference_tracks WHERE id = ?", (track_id,)
@@ -167,11 +180,22 @@ class SqliteReferenceRepository:
                 "DELETE FROM reference_note_sequences WHERE track_id = ?", (track_id,)
             )
             self._insert_note_sequence(connection, track_id, sequence)
+            if replace_pitch_trajectory:
+                connection.execute(
+                    "DELETE FROM reference_pitch_trajectories WHERE track_id = ?", (track_id,)
+                )
+                if pitch_trajectory is not None:
+                    self._insert_pitch_trajectory(connection, track_id, pitch_trajectory)
             connection.execute(
                 "UPDATE reference_tracks SET updated_at = ? WHERE id = ?",
                 (updated_at.isoformat(), track_id),
             )
         return True
+
+    def get_pitch_trajectory(self, track_id: str) -> PitchTrajectory | None:
+        """Carrega o contorno de F0 persistido, se existir."""
+        with self._connection() as connection:
+            return self._load_pitch_trajectory(connection, track_id)
 
     def _insert_audio(
         self, connection: sqlite3.Connection, track_id: str, audio: ReferenceAudio
@@ -237,6 +261,80 @@ class SqliteReferenceRepository:
                 )
                 for position, note in enumerate(sequence.notes)
             ],
+        )
+
+    def _insert_pitch_trajectory(
+        self,
+        connection: sqlite3.Connection,
+        track_id: str,
+        trajectory: PitchTrajectory,
+    ) -> None:
+        connection.execute(
+            """
+            INSERT INTO reference_pitch_trajectories (
+                track_id, source, extraction_method, created_at
+            ) VALUES (?, ?, ?, ?)
+            """,
+            (
+                track_id,
+                str(trajectory.source),
+                trajectory.extraction_method,
+                trajectory.created_at.isoformat(),
+            ),
+        )
+        connection.executemany(
+            """
+            INSERT INTO reference_pitch_samples (
+                track_id, position, time_seconds, frequency_hz, confidence
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    track_id,
+                    position,
+                    sample.time_seconds,
+                    sample.frequency_hz,
+                    sample.confidence,
+                )
+                for position, sample in enumerate(trajectory.samples)
+            ],
+        )
+
+    def _load_pitch_trajectory(
+        self, connection: sqlite3.Connection, track_id: str
+    ) -> PitchTrajectory | None:
+        row = connection.execute(
+            """
+            SELECT source, extraction_method, created_at
+            FROM reference_pitch_trajectories
+            WHERE track_id = ?
+            """,
+            (track_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        sample_rows = connection.execute(
+            """
+            SELECT time_seconds, frequency_hz, confidence
+            FROM reference_pitch_samples
+            WHERE track_id = ?
+            ORDER BY position
+            """,
+            (track_id,),
+        ).fetchall()
+        return PitchTrajectory(
+            samples=tuple(
+                PitchSample(
+                    time_seconds=sample["time_seconds"],
+                    frequency_hz=sample["frequency_hz"],
+                    confidence=sample["confidence"],
+                )
+                for sample in sample_rows
+            ),
+            source=DataSource(row["source"]),
+            extraction_method=row["extraction_method"],
+            created_at=datetime.fromisoformat(row["created_at"]),
         )
 
     def _load_note_sequence(

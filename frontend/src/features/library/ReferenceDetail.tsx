@@ -1,12 +1,17 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { StatusBadge } from '../../components/StatusBadge'
-import { deleteReference, referenceAudioUrl, updateReference } from '../../services/api/references'
+import {
+  deleteReference,
+  getReferencePitchTrajectory,
+  referenceAudioUrl,
+  updateReference,
+} from '../../services/api/references'
 import type { ReferenceMetadataPatch, ReferenceTrackDetail } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
 import { ReferenceComparison } from './ReferenceComparison'
 import { ReferenceNotesEditor } from './ReferenceNotesEditor'
 import { ReferencePianoRoll } from './ReferencePianoRoll'
-import { sourceTone, type PianoRollNote } from './pianoRollModel'
+import { sourceTone, type PianoRollNote, type PianoRollPitchSample } from './pianoRollModel'
 import {
   formatBpm,
   formatChannels,
@@ -37,6 +42,46 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
   const [saving, setSaving] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [loadedTrajectory, setLoadedTrajectory] = useState<{
+    key: string
+    samples: PianoRollPitchSample[]
+  } | null>(null)
+  const trajectoryKey = detail.note_sequence
+    ? `${detail.id}:${detail.note_sequence.created_at}`
+    : null
+
+  useEffect(() => {
+    if (trajectoryKey === null) return
+
+    let active = true
+    getReferencePitchTrajectory(detail.id)
+      .then((payload) => {
+        if (!active) return
+        setLoadedTrajectory({
+          key: trajectoryKey,
+          samples:
+            payload === null
+              ? []
+              : payload.samples.map((sample) => ({
+                  timeSeconds: sample.time_seconds,
+                  frequencyHz: sample.frequency_hz,
+                  confidence: sample.confidence,
+                })),
+        })
+      })
+      .catch(() => {
+        if (active) setLoadedTrajectory({ key: trajectoryKey, samples: [] })
+      })
+
+    return () => {
+      active = false
+    }
+  }, [detail.id, trajectoryKey])
+
+  const trajectory =
+    trajectoryKey !== null && loadedTrajectory?.key === trajectoryKey
+      ? loadedTrajectory.samples
+      : []
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -298,6 +343,7 @@ export function ReferenceDetail({ detail, onUpdated, onDeleted }: ReferenceDetai
         <ReferencePianoRoll
           key={detail.id}
           notes={rollNotes}
+          trajectory={trajectory}
           durationSeconds={detail.duration_seconds}
           audioSrc={referenceAudioUrl(detail.id)}
           emptyMessage="Esta referência ainda não possui notas. Importe um MIDI ou extraia a melodia para vê-las aqui."

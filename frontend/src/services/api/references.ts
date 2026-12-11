@@ -4,6 +4,7 @@ import type {
   ReferenceMetadataPatch,
   ReferenceNotePatch,
   ReferenceNoteSequence,
+  ReferencePitchTrajectory,
   ReferenceTrackDetail,
   ReferenceTrackList,
 } from '../../types/reference'
@@ -25,6 +26,13 @@ export function getReference(id: string): Promise<ReferenceTrackDetail> {
 
 export function getReferenceNotes(id: string): Promise<ReferenceNoteSequence> {
   return apiRequest<ReferenceNoteSequence>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/notes`)
+}
+
+/** Trajetória vocal contínua; `null` para referências sem contorno persistido. */
+export function getReferencePitchTrajectory(id: string): Promise<ReferencePitchTrajectory | null> {
+  return apiRequest<ReferencePitchTrajectory | null>(
+    `${REFERENCES_PATH}/${encodeURIComponent(id)}/pitch-trajectory`,
+  )
 }
 
 export async function createReference(input: ReferenceImportInput): Promise<ReferenceTrackDetail> {

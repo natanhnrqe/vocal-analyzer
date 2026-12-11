@@ -665,6 +665,104 @@
   color: var(--color-text-subtle);
 }
 
+.piano-roll__readout {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(140, 232, 255, 0.28);
+  border-radius: var(--radius-sm);
+  background: rgba(13, 11, 20, 0.82);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.piano-roll__readout-note {
+  color: #8ce8ff;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.piano-roll__readout-value {
+  color: var(--color-text-muted);
+}
+
+.piano-roll__readout-sep {
+  color: var(--color-text-subtle);
+  opacity: 0.7;
+}
+
+.piano-roll__readout-empty {
+  color: var(--color-text-subtle);
+  font-family: system-ui, sans-serif;
+  font-size: 0.76rem;
+}
+
+.piano-roll__readout-confidence {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-subtle);
+}
+
+.piano-roll__confidence-track {
+  width: 38px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(140, 232, 255, 0.16);
+}
+
+.piano-roll__confidence-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #8ce8ff;
+}
+
+.piano-roll__layer-legend {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-subtle);
+  font-size: 0.72rem;
+}
+
+.piano-roll__layer-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.piano-roll__legend-block {
+  width: 14px;
+  height: 8px;
+  border: 1px solid #d8c5ff;
+  border-radius: 2px;
+  background: rgba(183, 148, 255, 0.45);
+}
+
+.piano-roll__legend-line {
+  width: 20px;
+  border-top: 2px solid #8ce8ff;
+}
+
+.piano-roll__legend-line--weak {
+  border-top-style: dashed;
+  opacity: 0.55;
+}
+
 .piano-roll-legend {
   display: flex;
   gap: 14px;

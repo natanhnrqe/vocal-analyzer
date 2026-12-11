@@ -55,6 +55,8 @@ from app.reference.errors import (
 )
 from app.reference.models import (
     DataSource,
+    PitchSample,
+    PitchTrajectory,
     ProcessingStatus,
     ReferenceAudio,
     ReferenceNote,
@@ -112,6 +114,12 @@ class ReferenceLibraryService:
         if not self._repository.exists(track_id):
             raise ReferenceNotFound("Referência não encontrada.")
         return self._repository.get_note_sequence(track_id)
+
+    def get_pitch_trajectory(self, track_id: str) -> PitchTrajectory | None:
+        """Devolve o contorno de F0 preservado, quando a referência o possui."""
+        if not self._repository.exists(track_id):
+            raise ReferenceNotFound("Referência não encontrada.")
+        return self._repository.get_pitch_trajectory(track_id)
 
     def get_audio_path(self, track_id: str) -> tuple[Path, ReferenceTrack]:
         """Resolve o arquivo de áudio gerenciado para reprodução ou análise."""
@@ -218,11 +226,24 @@ class ReferenceLibraryService:
                 extraction_method=f"{result.algorithm.name} {result.algorithm.version}",
                 validation_state=ValidationState.NEEDS_REVIEW,
             )
+            trajectory = PitchTrajectory(
+                samples=tuple(
+                    PitchSample(
+                        time_seconds=frame.time_seconds,
+                        frequency_hz=frame.frequency_hz,
+                        confidence=frame.confidence,
+                    )
+                    for frame in result.pitch_frames
+                ),
+                source=DataSource.AUDIO_EXTRACTION,
+                extraction_method=f"{result.algorithm.name} {result.algorithm.version}",
+            )
             return self._persist_sequence(
                 track,
                 sequence,
                 processing_status=ProcessingStatus.NEEDS_REVIEW,
                 data_source=DataSource.AUDIO_EXTRACTION,
+                pitch_trajectory=trajectory,
             )
         except ReferenceError:
             self._mark_failed_quietly(track_id)
@@ -453,6 +474,7 @@ class ReferenceLibraryService:
         processing_status: ProcessingStatus,
         data_source: DataSource,
         metadata: Mapping[str, object] | None = None,
+        pitch_trajectory: PitchTrajectory | None = None,
     ) -> ReferenceTrack:
         now = datetime.now(UTC)
         updated = replace(
@@ -463,7 +485,13 @@ class ReferenceLibraryService:
             data_source=data_source,
             updated_at=now,
         )
-        if not self._repository.replace_note_sequence(track.id, sequence, updated_at=now):
+        if not self._repository.replace_note_sequence(
+            track.id,
+            sequence,
+            updated_at=now,
+            pitch_trajectory=pitch_trajectory,
+            replace_pitch_trajectory=pitch_trajectory is not None,
+        ):
             raise ReferenceNotFound("Referência não encontrada.")
         if not self._repository.update_metadata(updated):
             raise ReferenceNotFound("Referência não encontrada.")

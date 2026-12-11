@@ -1,29 +1,37 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import {
   TONE_STYLES,
+  buildPitchSegments,
+  buildPitchStrokes,
   clamp,
   clampViewStart,
   createPianoRollLayout,
   defaultWindowSeconds,
+  describePitch,
   followPlayhead,
   formatRollTime,
   isBlackKey,
   midiToNoteLabel,
   midiToY,
+  pitchAtTime,
   pitchClass,
   rollRange,
   timeTicks,
   timeToX,
+  trajectoryRangePitches,
   visibleNotes,
   xToTime,
   zoomOptions,
   type PianoRollLayout,
   type PianoRollNote,
+  type PianoRollPitchSample,
+  type PitchStroke,
 } from './pianoRollModel'
 
 interface ReferencePianoRollProps {
   notes: PianoRollNote[]
   durationSeconds: number
+  trajectory?: readonly PianoRollPitchSample[]
   audioSrc?: string
   height?: number
   showPlayer?: boolean
@@ -42,6 +50,52 @@ const COLORS = {
   muted: '#a79fc0',
   subtle: '#7a7194',
   playhead: '#4ade9c',
+  pitch: '#8ce8ff',
+}
+
+function drawPitchStrokes(ctx: CanvasRenderingContext2D, strokes: readonly PitchStroke[]): void {
+  for (const stroke of strokes) {
+    if (stroke.points.length === 0) continue
+    const strong = stroke.band === 'strong'
+    ctx.save()
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = COLORS.pitch
+
+    if (stroke.points.length === 1) {
+      const point = stroke.points[0]
+      ctx.globalAlpha = strong ? 0.9 : 0.45
+      ctx.fillStyle = COLORS.pitch
+      ctx.beginPath()
+      ctx.arc(point.x, point.y, strong ? 1.6 : 1.1, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+      continue
+    }
+
+    // Halo discreto para destacar a voz sem competir com os blocos.
+    if (strong) {
+      ctx.globalAlpha = 0.14
+      ctx.lineWidth = 4.5
+      ctx.beginPath()
+      stroke.points.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y)
+        else ctx.lineTo(point.x, point.y)
+      })
+      ctx.stroke()
+    }
+
+    ctx.globalAlpha = strong ? 0.95 : 0.42
+    ctx.lineWidth = strong ? 1.7 : 1.1
+    if (!strong) ctx.setLineDash([2.5, 3])
+    ctx.beginPath()
+    stroke.points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y)
+      else ctx.lineTo(point.x, point.y)
+    })
+    ctx.stroke()
+    ctx.restore()
+  }
 }
 
 function drawPianoRoll(
@@ -50,6 +104,7 @@ function drawPianoRoll(
   height: number,
   layout: PianoRollLayout,
   notes: PianoRollNote[],
+  strokes: readonly PitchStroke[],
   playhead: number | null,
 ): void {
   const { left, top, plotWidth, plotHeight, plotBottom, gutterWidth, rowHeight, minMidi, maxMidi } =
@@ -147,6 +202,8 @@ function drawPianoRoll(
     }
     ctx.restore()
   }
+
+  if (strokes.length > 0) drawPitchStrokes(ctx, strokes)
   ctx.restore()
 
   if (playhead !== null && playhead >= layout.startSeconds && playhead <= layout.endSeconds) {
@@ -189,9 +246,22 @@ function zoomLabel(value: number, durationSeconds: number): string {
   return `${Math.round(value)} s`
 }
 
+function formatFrequency(value: number): string {
+  return value.toLocaleString('pt-BR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })
+}
+
+function formatCents(value: number): string {
+  const rounded = Math.round(value)
+  return `${rounded >= 0 ? '+' : ''}${rounded} cents`
+}
+
 export function ReferencePianoRoll({
   notes,
   durationSeconds,
+  trajectory = [],
   audioSrc,
   height = 240,
   showPlayer = true,
@@ -208,10 +278,30 @@ export function ReferencePianoRoll({
 
   const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 1
   const effectiveWindow = clamp(windowSeconds, 0.5, safeDuration)
-  const range = useMemo(() => rollRange(notes), [notes])
+  const segments = useMemo(() => buildPitchSegments(trajectory), [trajectory])
+  const range = useMemo(() => rollRange(notes, trajectoryRangePitches(segments)), [notes, segments])
   const options = useMemo(() => zoomOptions(safeDuration), [safeDuration])
   const maxStart = Math.max(0, safeDuration - effectiveWindow)
   const displayedPlayhead = playheadSeconds ?? (audioSrc && showPlayer ? playhead : null)
+
+  const layout = useMemo(() => {
+    const width = canvasWidth
+    if (width <= 0) return null
+    return createPianoRollLayout(width, height, viewStart, viewStart + effectiveWindow, range)
+  }, [canvasWidth, height, viewStart, effectiveWindow, range])
+
+  // A geometria da trajetória só é recalculada quando a janela muda, não a
+  // cada frame do playhead.
+  const strokes = useMemo(
+    () => (layout ? buildPitchStrokes(segments, layout) : []),
+    [segments, layout],
+  )
+
+  const reading = useMemo(() => {
+    if (displayedPlayhead === null) return null
+    const point = pitchAtTime(segments, displayedPlayhead)
+    return point === null ? null : describePitch(point)
+  }, [segments, displayedPlayhead])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -264,7 +354,7 @@ export function ReferencePianoRoll({
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !layout) return
     const width = canvasWidth || canvas.clientWidth
     if (width <= 0) return
     const dpr = window.devicePixelRatio || 1
@@ -273,16 +363,9 @@ export function ReferencePianoRoll({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const layout = createPianoRollLayout(
-      width,
-      height,
-      viewStart,
-      viewStart + effectiveWindow,
-      range,
-    )
     layoutRef.current = layout
-    drawPianoRoll(ctx, width, height, layout, notes, displayedPlayhead)
-  }, [canvasWidth, notes, range, viewStart, effectiveWindow, displayedPlayhead, height])
+    drawPianoRoll(ctx, width, height, layout, notes, strokes, displayedPlayhead)
+  }, [canvasWidth, notes, strokes, layout, displayedPlayhead, height])
 
   function seek(event: MouseEvent<HTMLCanvasElement>) {
     const audio = audioRef.current
@@ -317,10 +400,65 @@ export function ReferencePianoRoll({
           style={{ height }}
           onClick={seek}
           role="img"
-          aria-label="Piano roll com as notas da referência"
+          aria-label="Piano roll com a trajetória vocal e as notas identificadas da referência"
         />
-        {notes.length === 0 && <p className="piano-roll__empty">{emptyMessage}</p>}
+        {notes.length === 0 && segments.length === 0 && (
+          <p className="piano-roll__empty">{emptyMessage}</p>
+        )}
+        {displayedPlayhead !== null && segments.length > 0 && (
+          <div className="piano-roll__readout" aria-live="off">
+            {reading ? (
+              <>
+                <span className="piano-roll__readout-note">{reading.label}</span>
+                <span className="piano-roll__readout-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="piano-roll__readout-value">
+                  {formatFrequency(reading.frequencyHz)} Hz
+                </span>
+                <span className="piano-roll__readout-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="piano-roll__readout-value">{formatCents(reading.cents)}</span>
+                <span
+                  className="piano-roll__readout-confidence"
+                  title="Confiança do estimador de pitch"
+                >
+                  <span className="piano-roll__confidence-track" aria-hidden="true">
+                    <span
+                      className="piano-roll__confidence-fill"
+                      style={{ width: `${Math.round(reading.confidence * 100)}%` }}
+                    />
+                  </span>
+                  {Math.round(reading.confidence * 100)}%
+                </span>
+              </>
+            ) : (
+              <span className="piano-roll__readout-empty">Sem pitch detectado</span>
+            )}
+          </div>
+        )}
       </div>
+
+      {segments.length > 0 && (
+        <ul className="piano-roll__layer-legend" aria-label="Legenda das camadas do piano roll">
+          <li>
+            <span className="piano-roll__legend-block" aria-hidden="true" />
+            Notas identificadas
+          </li>
+          <li>
+            <span className="piano-roll__legend-line" aria-hidden="true" />
+            Trajetória vocal
+          </li>
+          <li>
+            <span
+              className="piano-roll__legend-line piano-roll__legend-line--weak"
+              aria-hidden="true"
+            />
+            Baixa confiança
+          </li>
+        </ul>
+      )}
 
       <div className="piano-roll__controls">
         <label className="piano-roll__zoom">

@@ -28,6 +28,7 @@ from app.schemas.reference import (
     ReferenceMetadataUpdate,
     ReferenceNoteSequenceModel,
     ReferenceNoteUpdate,
+    ReferencePitchTrajectoryModel,
     ReferenceStatusModel,
     ReferenceStatusUpdate,
     ReferenceTrackDetailModel,
@@ -159,6 +160,23 @@ async def get_reference_audio(track_id: str, service: Service) -> FileResponse:
         filename=track.audio.original_name,
         content_disposition_type="inline",
     )
+
+
+@router.get(
+    "/{track_id}/pitch-trajectory",
+    response_model=ReferencePitchTrajectoryModel | None,
+    summary="Consulta a trajetória vocal contínua da referência",
+)
+async def get_reference_pitch_trajectory(
+    track_id: str, service: Service
+) -> ReferencePitchTrajectoryModel | None:
+    try:
+        trajectory = await run_in_threadpool(service.get_pitch_trajectory, track_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    if trajectory is None:
+        return None
+    return ReferencePitchTrajectoryModel.from_domain(trajectory)
 
 
 @router.patch(

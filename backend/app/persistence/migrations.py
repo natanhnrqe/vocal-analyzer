@@ -78,6 +78,34 @@ MIGRATIONS: tuple[Migration, ...] = (
             ON reference_notes(track_id, start_seconds);
         """,
     ),
+    Migration(
+        version=2,
+        description="trajetória vocal contínua das referências",
+        sql="""
+        CREATE TABLE reference_pitch_trajectories (
+            track_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            extraction_method TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (track_id) REFERENCES reference_tracks(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE reference_pitch_samples (
+            track_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            time_seconds REAL NOT NULL CHECK (time_seconds >= 0),
+            frequency_hz REAL,
+            confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+            PRIMARY KEY (track_id, position),
+            CHECK (frequency_hz IS NULL OR frequency_hz > 0),
+            FOREIGN KEY (track_id) REFERENCES reference_pitch_trajectories(track_id)
+                ON DELETE CASCADE
+        );
+
+        CREATE INDEX reference_pitch_samples_track_time
+            ON reference_pitch_samples(track_id, time_seconds);
+        """,
+    ),
 )
 
 

@@ -202,6 +202,33 @@ Critérios verificados nesta etapa:
 - [x] Pontuação determinística e documentada.
 - [x] Testes cobrem comparação, pontuação e classificação de erros.
 
+### Marco 2.6 — Trajetória vocal contínua no piano roll (concluído)
+
+- A extração passou a persistir o contorno completo de F0 em
+  `reference_pitch_trajectories`/`reference_pitch_samples` (migração 2), com tempo,
+  frequência real, confiança e lacunas explícitas. Nada é arredondado para MIDI.
+- `GET /references/{id}/pitch-trajectory` devolve o contorno separado do detalhe; a
+  edição de notas não reescreve nem apaga a trajetória.
+- `ReferencePianoRoll.tsx` desenha a trajetória contínua e os blocos das notas
+  identificadas como camadas independentes. A terceira camada (notas de referência da
+  comparação) reutiliza `PianoRollNote` e a mesma geometria, mas ainda não recebe dados
+  neste marco. O eixo vertical usa Hz→MIDI contínuo; lacunas não são conectadas; baixa
+  confiança fica tracejada/atenuada com legenda.
+- O readout acompanha o playhead (`G4 · 392,0 Hz · +8 cents` + confiança) e mostra
+  “Sem pitch detectado” em silêncio. `pianoRollModel.ts` concentra conversão, recorte,
+  decimação e leitura, sem recalcular a geometria a cada frame.
+- Detecção, `pitchTracker.ts`, correção de oitava e parâmetros de segmentação **não**
+  foram alterados: a mudança é de representação.
+
+Critérios verificados nesta etapa:
+
+- [x] Trajetória persistida e recuperada após reinício, com migração não destrutiva.
+- [x] Referências antigas continuam funcionando sem trajetória.
+- [x] Exclusão em cascata remove trajetória e amostras sem órfãos.
+- [x] Curva e blocos compartilham a mesma geometria e o mesmo eixo logarítmico.
+- [x] Testes cobrem Hz→pitch, recorte, lacunas, baixa confiança, readout e redimensionamento.
+- [x] Validação manual com “Creep (Vocals Only)” preserva a descida 400→380→396 Hz.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -219,7 +246,8 @@ Critérios verificados nesta etapa:
 | T2.11 | Avaliar Demucs para separação de vocais. | T2.2 |
 | T2.12 | Integrar separação automática, se aprovada. | T2.11 |
 
-**Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5. T2.5 está parcial: o
+**Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5; o Marco 2.6 adicionou a
+trajetória vocal contínua como camada de representação. T2.5 está parcial: o
 alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12 continuam
 pendentes por decisão de escopo (sem Demucs nesta fase).
 
