@@ -32,6 +32,7 @@ from app.audio_engine.audio import (
 from app.audio_engine.comparison import (
     ComparableNote,
     ComparisonConfig,
+    ComparisonPitchSample,
     ComparisonResult,
     compare_notes,
 )
@@ -374,6 +375,14 @@ class ReferenceLibraryService:
             result,
             algorithm=analyzed.algorithm,
             warnings=tuple(analyzed.warnings) + result.warnings,
+            user_pitch_samples=tuple(
+                ComparisonPitchSample(
+                    time_seconds=frame.time_seconds - result.alignment.offset_seconds,
+                    frequency_hz=frame.frequency_hz,
+                    confidence=frame.confidence,
+                )
+                for frame in analyzed.pitch_frames
+            ),
         )
 
     def update_note(

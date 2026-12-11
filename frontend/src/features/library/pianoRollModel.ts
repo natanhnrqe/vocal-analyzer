@@ -1,5 +1,7 @@
 /** Geometria e estilos puros do piano roll da biblioteca de referências. */
 
+import type { NoteVerdict } from '../../types/comparison'
+
 export const SEMITONES_PER_OCTAVE = 12
 export const MIDI_MIN = 0
 export const MIDI_MAX = 127
@@ -11,9 +13,14 @@ export const STRONG_CONFIDENCE = 0.5
 /** Confiança mínima para a trajetória influenciar a faixa vertical do roll. */
 export const TRAJECTORY_RANGE_MIN_CONFIDENCE = 0.2
 
+/** Altura relativa dos blocos executados e da camada de referência. */
+export const NOTE_BLOCK_HEIGHT_RATIO = 0.62
+export const REFERENCE_BLOCK_HEIGHT_RATIO = 0.8
+
 export const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'] as const
 
 const BLACK_KEY_CLASSES = new Set([1, 3, 6, 8, 10])
+const DEFAULT_PITCH_RANGE: PianoRollRange = { minMidi: 55, maxMidi: 72 }
 
 export type PianoRollTone =
   | 'reference'
@@ -30,6 +37,8 @@ export type PianoRollTone =
   | 'source_manual'
   | 'source_external'
 
+export type PianoRollLayer = 'reference' | 'identified'
+
 export interface PianoRollNote {
   id: string
   midi: number
@@ -38,6 +47,13 @@ export interface PianoRollNote {
   tone?: PianoRollTone
   label?: string
   dashed?: boolean
+  /** Camada visual: notas esperadas ou notas identificadas na execução. */
+  layer?: PianoRollLayer
+  /** Veredicto já produzido pelo backend; o frontend não o recalcula. */
+  verdict?: NoteVerdict
+  /** ID original da nota no contrato de comparação. */
+  sourceId?: string
+  confidence?: number
 }
 
 /** Amostra de F0 vinda da API; `frequencyHz` nulo é uma lacuna explícita. */
@@ -91,15 +107,15 @@ export interface PianoRollToneStyle {
 }
 
 export const TONE_STYLES: Record<PianoRollTone, PianoRollToneStyle> = {
-  reference: { fill: '#b794ff', stroke: '#d8c5ff', alpha: 0.28 },
+  reference: { fill: '#8b5cf6', stroke: '#c4a7ff', alpha: 0.16 },
   user: { fill: '#5fa8ff', stroke: '#9cc8ff', alpha: 0.4 },
-  correct: { fill: '#4ade9c', stroke: '#9af3c8', alpha: 0.45 },
-  sharp: { fill: '#e0c46c', stroke: '#f2e1a4', alpha: 0.45 },
-  flat: { fill: '#e0c46c', stroke: '#f2e1a4', alpha: 0.45 },
-  octave: { fill: '#8f5bff', stroke: '#c5a9ff', alpha: 0.45 },
-  wrong_note: { fill: '#ff7a8a', stroke: '#ffb3bd', alpha: 0.45 },
-  missed: { fill: '#a04b5a', stroke: '#e0909c', alpha: 0.22 },
-  extra: { fill: '#ff9f6b', stroke: '#ffd0b3', alpha: 0.45 },
+  correct: { fill: '#34d399', stroke: '#a7f3d0', alpha: 0.42 },
+  sharp: { fill: '#f5b942', stroke: '#fde68a', alpha: 0.42 },
+  flat: { fill: '#60a5fa', stroke: '#bfdbfe', alpha: 0.42 },
+  octave: { fill: '#a78bfa', stroke: '#ddd6fe', alpha: 0.45 },
+  wrong_note: { fill: '#fb7185', stroke: '#fecdd3', alpha: 0.45 },
+  missed: { fill: '#7f1d2e', stroke: '#f0a3ae', alpha: 0.12 },
+  extra: { fill: '#fb923c', stroke: '#fed7aa', alpha: 0.42 },
   source_midi: { fill: '#5fa8ff', stroke: '#9cc8ff', alpha: 0.34 },
   source_extraction: { fill: '#b794ff', stroke: '#d8c5ff', alpha: 0.34 },
   source_manual: { fill: '#4ade9c', stroke: '#9af3c8', alpha: 0.34 },
@@ -133,27 +149,43 @@ export function midiToNoteLabel(midi: number): string {
   return NOTE_NAMES[pitchClass(rounded)] + (Math.floor(rounded / SEMITONES_PER_OCTAVE) - 1)
 }
 
-/** Faixa vertical que cobre notas e, opcionalmente, a trajetória visível. */
-export function rollRange(
-  notes: readonly PianoRollNote[],
-  extraPitches: readonly number[] = [],
-): PianoRollRange {
+function quantile(sorted: readonly number[], fraction: number): number {
+  if (sorted.length === 0) return Number.NaN
+  const position = (sorted.length - 1) * fraction
+  const lower = Math.floor(position)
+  const upper = Math.ceil(position)
+  if (lower === upper) return sorted[lower]
+  const weight = position - lower
+  return sorted[lower] * (1 - weight) + sorted[upper] * weight
+}
+
+/**
+ * Descarta saltos isolados de oitava da trajetória antes de calcular a faixa
+ * vertical. Só atua em séries densas: com poucas amostras, todos os valores
+ * são mantidos para não esconder uma nota real.
+ */
+export function robustPitchValues(values: readonly number[]): number[] {
+  const finite = values.filter((value) => Number.isFinite(value))
+  if (finite.length < 32) return finite
+  const sorted = [...finite].sort((left, right) => left - right)
+  const low = quantile(sorted, 0.005)
+  const high = quantile(sorted, 0.995)
+  const kept = sorted.filter((value) => value >= low && value <= high)
+  return kept.length > 0 ? kept : sorted
+}
+
+function rangeFromValues(values: readonly number[]): PianoRollRange {
   let lowest = MIDI_MAX
   let highest = MIDI_MIN
   let found = false
-  for (const note of notes) {
-    lowest = Math.min(lowest, note.midi)
-    highest = Math.max(highest, note.midi)
-    found = true
-  }
-  for (const pitch of extraPitches) {
-    if (!Number.isFinite(pitch)) continue
-    lowest = Math.min(lowest, Math.round(pitch))
-    highest = Math.max(highest, Math.round(pitch))
+  for (const value of values) {
+    if (!Number.isFinite(value)) continue
+    lowest = Math.min(lowest, value)
+    highest = Math.max(highest, value)
     found = true
   }
 
-  if (!found) return { minMidi: 55, maxMidi: 72 }
+  if (!found) return { ...DEFAULT_PITCH_RANGE }
 
   let minMidi = Math.max(MIDI_MIN, Math.floor(lowest) - 2)
   let maxMidi = Math.min(MIDI_MAX, Math.ceil(highest) + 2)
@@ -164,6 +196,29 @@ export function rollRange(
     maxMidi = Math.min(MIDI_MAX, minMidi + minimumSpan - 1)
   }
   return { minMidi, maxMidi }
+}
+
+/** Faixa vertical que cobre notas e, opcionalmente, a trajetória visível. */
+export function rollRange(
+  notes: readonly PianoRollNote[],
+  extraPitches: readonly number[] = [],
+): PianoRollRange {
+  return rangeFromValues([...notes.map((note) => note.midi), ...extraPitches])
+}
+
+/**
+ * Enquadramento automático do roll. Notas identificadas/esperadas entram
+ * integralmente; a trajetória contínua passa por um filtro robusto para que um
+ * salto isolado de oitava não comprima a música inteira.
+ */
+export function autoPitchRange(
+  notes: readonly PianoRollNote[],
+  extraPitches: readonly number[] = [],
+): PianoRollRange {
+  return rangeFromValues([
+    ...notes.map((note) => note.midi).filter((midi) => Number.isFinite(midi)),
+    ...robustPitchValues(extraPitches),
+  ])
 }
 
 export function createPianoRollLayout(
@@ -266,6 +321,91 @@ export function clampViewStart(
   return clamp(Number.isFinite(startSeconds) ? startSeconds : 0, 0, limit)
 }
 
+export interface PianoRollVerticalZoomOption {
+  id: string
+  label: string
+  semitones: number | null
+}
+
+/** Níveis de zoom vertical oferecidos ao usuário. `null` = enquadramento. */
+export const VERTICAL_ZOOM_OPTIONS: readonly PianoRollVerticalZoomOption[] = [
+  { id: 'all', label: 'Tudo', semitones: null },
+  { id: '4-octaves', label: '4 oitavas', semitones: 48 },
+  { id: '3-octaves', label: '3 oitavas', semitones: 36 },
+  { id: '2-octaves', label: '2 oitavas', semitones: 24 },
+  { id: '1-octave', label: '1 oitava', semitones: 12 },
+]
+
+export function pitchWindowCenter(range: PianoRollRange): number {
+  return (range.minMidi + range.maxMidi) / 2
+}
+
+/**
+ * Fecha uma janela vertical com `spanSemitones` em torno de `focusMidi`, sem
+ * sair dos limites do enquadramento automático.
+ */
+export function fitPitchWindow(
+  focusMidi: number,
+  spanSemitones: number | null,
+  bounds: PianoRollRange,
+): PianoRollRange {
+  const available = bounds.maxMidi - bounds.minMidi + 1
+  if (spanSemitones === null || !Number.isFinite(spanSemitones) || spanSemitones >= available) {
+    return { ...bounds }
+  }
+  const size = Math.max(1, Math.floor(spanSemitones))
+  const focus = Number.isFinite(focusMidi) ? focusMidi : (bounds.minMidi + bounds.maxMidi) / 2
+  const first = Math.round(focus - (size - 1) / 2)
+  const minMidi = Math.min(Math.max(first, bounds.minMidi), bounds.maxMidi - size + 1)
+  return { minMidi, maxMidi: minMidi + size - 1 }
+}
+
+/** Desloca a janela vertical preservando o número de semitons visíveis. */
+export function panPitchWindow(
+  range: PianoRollRange,
+  deltaSemitones: number,
+  bounds: PianoRollRange,
+): PianoRollRange {
+  const size = range.maxMidi - range.minMidi + 1
+  const available = bounds.maxMidi - bounds.minMidi + 1
+  if (size >= available) return { ...bounds }
+  const minMidi = clamp(
+    range.minMidi + Math.round(deltaSemitones),
+    bounds.minMidi,
+    bounds.maxMidi - size + 1,
+  )
+  return { minMidi, maxMidi: minMidi + size - 1 }
+}
+
+/** Mantém uma janela já escolhida dentro do novo enquadramento automático. */
+export function clampPitchWindow(range: PianoRollRange, bounds: PianoRollRange): PianoRollRange {
+  const size = Math.min(
+    Math.max(1, range.maxMidi - range.minMidi + 1),
+    bounds.maxMidi - bounds.minMidi + 1,
+  )
+  const highestStart = bounds.maxMidi - size + 1
+  const minMidi = clamp(range.minMidi, bounds.minMidi, highestStart)
+  return { minMidi, maxMidi: minMidi + size - 1 }
+}
+
+/**
+ * Novo início da janela horizontal ao trocar o zoom. Mantém o playhead (ou o
+ * centro atual, quando não há reprodução) no mesmo instante musical.
+ */
+export function zoomWindowStart(
+  viewStart: number,
+  currentWindow: number,
+  nextWindow: number,
+  focusSeconds: number | null,
+  durationSeconds: number,
+): number {
+  const focus =
+    focusSeconds !== null && Number.isFinite(focusSeconds)
+      ? focusSeconds
+      : viewStart + currentWindow / 2
+  return clampViewStart(focus - nextWindow / 2, nextWindow, durationSeconds)
+}
+
 /**
  * Mantém a janela parada até o playhead se aproximar da borda e então
  * centraliza a reprodução, sem tremer a cada frame.
@@ -294,6 +434,51 @@ export function visibleNotes(
   endSeconds: number,
 ): PianoRollNote[] {
   return notes.filter((note) => note.endSeconds >= startSeconds && note.startSeconds <= endSeconds)
+}
+
+export interface PianoRollNoteRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Retângulo de tela de um bloco, na mesma geometria usada no desenho. */
+export function noteRect(note: PianoRollNote, layout: PianoRollLayout): PianoRollNoteRect {
+  const from = timeToX(Math.max(note.startSeconds, layout.startSeconds), layout)
+  const to = timeToX(Math.min(note.endSeconds, layout.endSeconds), layout)
+  const width = Math.max(2, to - from)
+  const ratio = note.layer === 'reference' ? REFERENCE_BLOCK_HEIGHT_RATIO : NOTE_BLOCK_HEIGHT_RATIO
+  const height = Math.max(3, layout.rowHeight * ratio)
+  const center = midiToY(note.midi, layout)
+  return { x: from, y: center - height / 2, width, height }
+}
+
+/** Nota sob o ponteiro; a última camada desenhada tem prioridade. */
+export function noteAtPoint(
+  notes: readonly PianoRollNote[],
+  layout: PianoRollLayout,
+  x: number,
+  y: number,
+): PianoRollNote | null {
+  for (let index = notes.length - 1; index >= 0; index -= 1) {
+    const note = notes[index]
+    const rect = noteRect(note, layout)
+    if (x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height) {
+      return note
+    }
+  }
+  return null
+}
+
+/** Nota vigente no instante pedido; não inventa correspondência em lacunas. */
+export function noteAtTime(notes: readonly PianoRollNote[], seconds: number): PianoRollNote | null {
+  let best: PianoRollNote | null = null
+  for (const note of notes) {
+    if (seconds < note.startSeconds || seconds > note.endSeconds) continue
+    if (best === null || note.startSeconds >= best.startSeconds) best = note
+  }
+  return best
 }
 
 /**

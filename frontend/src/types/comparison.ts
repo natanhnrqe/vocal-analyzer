@@ -16,6 +16,12 @@ export interface ComparisonNote {
   confidence: number
 }
 
+export interface ComparisonPitchSample {
+  time_seconds: number
+  frequency_hz: number | null
+  confidence: number
+}
+
 export interface ComparisonAssessment {
   verdict: NoteVerdict
   reference_note_id: string | null
@@ -79,6 +85,8 @@ export interface ComparisonResult {
   config: ComparisonConfig
   algorithm: ComparisonAlgorithm | null
   warnings: string[]
+  /** F0 da execução já na linha do tempo da referência; nulo = lacuna. */
+  user_pitch_trajectory: ComparisonPitchSample[]
 }
 
 export interface ComparisonRequestOptions {

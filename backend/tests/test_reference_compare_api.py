@@ -6,6 +6,7 @@ from io import BytesIO
 
 import mido
 import numpy as np
+import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
@@ -87,6 +88,19 @@ def test_compare_matching_performance(client: TestClient) -> None:
     assert body["algorithm"] is not None
     assert body["warnings"] == []
     assert "alignment_offset_seconds" in body
+
+    # A execução carrega o contorno contínuo já na linha do tempo da referência,
+    # para o piano roll mostrar a camada "o que foi cantado" sem recalcular nada.
+    trajectory = body["user_pitch_trajectory"]
+    assert trajectory
+    assert {"time_seconds", "frequency_hz", "confidence"} <= set(trajectory[0])
+    voiced = [sample for sample in trajectory if sample["frequency_hz"] is not None]
+    assert voiced
+    assert any(abs(sample["frequency_hz"] - 440.0) < 20.0 for sample in voiced)
+    assert all(sample["confidence"] >= 0.0 for sample in trajectory)
+    assert trajectory[0]["time_seconds"] == pytest.approx(
+        -body["alignment_offset_seconds"], abs=0.1
+    )
 
 
 def test_compare_requires_reference_notes(client: TestClient) -> None:

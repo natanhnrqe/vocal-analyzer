@@ -229,6 +229,42 @@ Critérios verificados nesta etapa:
 - [x] Testes cobrem Hz→pitch, recorte, lacunas, baixa confiança, readout e redimensionamento.
 - [x] Validação manual com “Creep (Vocals Only)” preserva a descida 400→380→396 Hz.
 
+### Marco 2.7 — Piano roll comparativo com três camadas e zoom vertical (concluído)
+
+- A comparação passou a devolver `user_pitch_trajectory`: os frames de F0 da execução já
+  projetados na linha do tempo da referência, com lacunas explícitas (`frequency_hz: null`).
+  O contrato anterior só devolvia as notas segmentadas; a mudança é de representação, sem
+  alterar o detector, o pitch tracker, a correção de oitava, a segmentação ou os vereditos.
+- O piano roll da comparação passou a mostrar **três camadas independentes**: notas
+  esperadas em roxo (contorno tracejado quando faltantes), notas identificadas coloridas
+  pelo veredito real e a trajetória contínua do usuário em ciano. A legenda distingue
+  referência, identificadas, trajetória e baixa confiança.
+- `comparisonFormat.ts` separa as camadas e mantém índices por ID para notas,
+  avaliações e seleção. O frontend **não recalcula** vereditos nem pontuação; uma nota sem
+  avaliação permanece sem veredito, em vez de virar `extra` por inferência.
+- O roll ganhou zoom vertical (`Tudo`, 4, 3, 2 e 1 oitava), enquadramento robusto contra
+  saltos isolados de oitava, navegação vertical por slider e botão **Enquadrar**. O foco do
+  zoom usa a nota selecionada ou o pitch do playhead; a reprodução não reposiciona a janela
+  vertical depois de um ajuste manual.
+- Selecionar uma nota abre um painel compacto com referência, execução, desvio de afinação,
+  erro de tempo, duração e contribuição. O readout mostra a execução (nota, Hz, cents e
+  confiança) e, quando há correspondência, a nota de referência e o veredito; em silêncio
+  mostra “Sem pitch detectado” sem reter o pitch anterior.
+- A comparação usa o áudio da própria execução como fonte de playhead, mantendo o offset de
+  alinhamento global. Play, seek, zoom horizontal, scroll e redimensionamento continuam
+  funcionando; não há segunda fonte de tempo.
+
+Critérios verificados nesta etapa:
+
+- [x] Zoom vertical funcional com retorno ao enquadramento e navegação vertical.
+- [x] Auto-fit robusto: outliers isolados não comprimem a faixa útil.
+- [x] Três camadas visualmente distintas, sem comunicar estado apenas por cor.
+- [x] Associação de notas e vereditos por IDs reais, sem duplicar o algoritmo de comparação.
+- [x] Seleção de nota com painel compacto e readout de execução + referência.
+- [x] Testes de geometria, zoom, outliers, camadas, associação, seleção e readout.
+- [x] Validação manual com “Creep (Vocals Only)” nos dois Runs, preservando a inflexão
+      400→380,66→396 Hz e mostrando as três camadas.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -247,9 +283,10 @@ Critérios verificados nesta etapa:
 | T2.12 | Integrar separação automática, se aprovada. | T2.11 |
 
 **Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5; o Marco 2.6 adicionou a
-trajetória vocal contínua como camada de representação. T2.5 está parcial: o
-alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12 continuam
-pendentes por decisão de escopo (sem Demucs nesta fase).
+trajetória vocal contínua como camada de representação e o Marco 2.7 estendeu a comparação
+com três camadas, zoom vertical e seleção. T2.5 está parcial: o alinhamento é um
+deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12 continuam pendentes por
+decisão de escopo (sem Demucs nesta fase).
 
 ### Dependências
 

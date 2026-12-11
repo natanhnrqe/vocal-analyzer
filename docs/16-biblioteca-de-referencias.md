@@ -1,9 +1,10 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marcos 2.1 a 2.5 — concluídos.** A biblioteca importa áudio e MIDI, extrai melodia,
+> **Marcos 2.1 a 2.7 — concluídos.** A biblioteca importa áudio e MIDI, extrai melodia,
 > revisa notas, exibe um **piano roll com playhead sincronizado ao áudio** e **compara uma
 > execução do usuário com a referência**, devolvendo alinhamento, classificação por nota,
-> pontuação e relatório visual. Ela ainda **não** reproduz a referência enquanto captura a
+> pontuação e um mapa com três camadas (referência, execução e trajetória contínua), zoom
+> vertical e seleção de notas. Ela ainda **não** reproduz a referência enquanto captura a
 > voz nem persiste as execuções; isso pertence aos próximos marcos.
 
 ## 1. Objetivo e escopo
@@ -395,6 +396,10 @@ O resultado (`ComparisonResultModel`) traz:
   filtradas pela voz;
 - `user_notes`: notas detectadas na execução, **já deslocadas para a linha do tempo da
   referência**, com `cents` e `confidence`;
+- `user_pitch_trajectory`: frames de F0 da execução com `time_seconds` (já na linha do tempo
+  da referência), `frequency_hz` e `confidence`; `frequency_hz: null` representa uma lacuna
+  explícita. É a fonte da curva contínua e do readout da execução, sem recalcular pitch no
+  frontend;
 - `assessments`: uma avaliação por nota de referência (ou por nota extra), com veredito,
   desvio em cents, desvio de ataque, razão de duração e os escores parciais;
 - `summary`: contagens por veredito, pontuação geral (0–100), acurácias de afinação,
@@ -489,10 +494,11 @@ frontend/src/
 │   ├── ReferenceImportForm.tsx# upload + metadados + validação local
 │   ├── ReferenceDetail.tsx    # metadados, piano roll, notas e exclusão
 │   ├── ReferenceNotesEditor.tsx# MIDI, extração, edição e revisão
-│   ├── ReferencePianoRoll.tsx # Canvas 2D, player, zoom, scroll e playhead
+│   ├── ReferencePianoRoll.tsx # Canvas 2D, três camadas, zoom e playhead
 │   ├── ReferenceComparison.tsx# captura/upload da voz e relatório da comparação
-│   ├── pianoRollModel.ts      # geometria, ticks, zoom e cores (funções puras)
-│   ├── comparisonFormat.ts    # vereditos, formatação e sobreposição de notas
+│   ├── ComparisonNoteDetails.tsx # painel compacto da nota selecionada
+│   ├── pianoRollModel.ts      # geometria, zoom vertical, hit-test e cores (funções puras)
+│   ├── comparisonFormat.ts    # vereditos, camadas, índice por ID e formatação
 │   ├── referenceFormat.ts     # funções puras (formatação/validação)
 │   └── LibraryPage.css        # identidade visual reaproveitada
 ├── services/api/references.ts # cliente HTTP tipado (inclui /compare)
@@ -522,8 +528,14 @@ Funcionalidades:
   de arquivo com a mesma validação do laboratório, escolha opcional da voz e do instante
   inicial. O relatório mostra pontuação geral, acurácias de afinação/tempo/duração, desvio
   médio, confiança do alinhamento, contagens por veredito, avisos e uma tabela por nota.
-- **Ver o mapa da comparação** no mesmo piano roll: referência em roxo ao fundo, execução
-  colorida pelo veredito e notas faltantes tracejadas.
+- **Ver o mapa da comparação** no mesmo piano roll, com três camadas: notas esperadas em
+  roxo, notas identificadas coloridas pelo veredito real e a trajetória contínua da execução
+  em ciano. Notas faltantes usam contorno tracejado; a legenda também diferencia baixa
+  confiança. A janela vertical oferece `Tudo`, 4, 3, 2 e 1 oitava, com auto-fit robusto,
+  slider de navegação e retorno ao enquadramento.
+- **Selecionar uma nota** no mapa abre um painel compacto com referência, execução, desvio de
+  afinação, erro de tempo, duração e contribuição, além do veredito. O readout acompanha o
+  playhead e mostra nota/Hz/cents/confiança da execução e a referência correspondente.
 - **Ver detalhes** de áudio (formato, taxa, canais, tamanho) e da sequência de notas,
   com origem, método, validação e confiança.
 - **Editar** título/artista e demais metadados, refletindo a mudança na lista.
@@ -548,7 +560,7 @@ comparação usa timeout de 180 s. A URL do player usa a mesma base configurada
 | `tests/test_reference_notes_api.py` | Importação MIDI, metadados preenchidos, extração de melodia, streaming do áudio, edição/remoção/revisão e erros. |
 | `tests/test_midi_import.py` | Leitura de MIDI, andamento, notas simultâneas/repetidas, percussão, notas sem fim e limites. |
 | `tests/test_comparison.py` | Vereditos (correta, aguda, grave, oitava, nota errada, faltante, extra), alinhamento global, escores de tempo/duração, validações. |
-| `tests/test_reference_compare_api.py` | Comparação HTTP de execução correspondente, áudio vazio, silêncio, referência sem notas, voz sem notas e `start_seconds`. |
+| `tests/test_reference_compare_api.py` | Comparação HTTP de execução correspondente, áudio vazio, silêncio, referência sem notas, voz sem notas, `start_seconds` e trajetória `user_pitch_trajectory` alinhada. |
 
 A fixture `client` usa `tmp_path` para banco e áudio, sem tocar `backend/data`.
 
@@ -560,7 +572,10 @@ derivação do título e resumo de notas. `tests/referenceApi.test.mjs` cobre mu
 revisão, comparação (multipart + query) e URL do player com `fetch` simulado.
 `tests/referencePianoRoll.test.mjs` cobre a faixa vertical, marcas de tempo, limites de
 janela, recentralização do playhead, opções de zoom, cores por origem, filtragem de notas
-visíveis, formatação e a sobreposição da comparação.
+visíveis e formatação. `tests/pitchTrajectory.test.mjs` cobre Hz→pitch, lacunas, confiança,
+decimação e leitura no playhead. `tests/comparisonLayers.test.mjs` cobre zoom vertical,
+auto-fit robusto contra outliers, navegação/enquadramento, hit-testing, camadas por ID,
+vereditos, readout, troca de referência e montagem da seleção.
 
 ### Comandos
 
@@ -586,12 +601,17 @@ pnpm build
 - A trajetória mostra o F0 contínuo, mas **não corrige** o detector: saltos de oitava e
   frames de baixa confiança aparecem como estão (atenuados/tracejados). Ela é uma camada
   de leitura, não uma nova segmentação.
-- A trajetória é carregada inteira no navegador (≈2 MiB para uma música de 4 min, ~20 mil
-  amostras). O recorte e a decimação acontecem só no desenho; gravações muito longas ainda
-  ocupam memória proporcional à duração.
+- A trajetória da referência é carregada inteira no navegador (≈2 MiB para uma música de
+  4 min, ~20 mil amostras). O recorte e a decimação acontecem só no desenho; gravações muito
+  longas ainda ocupam memória proporcional à duração.
 - Referências antigas, sem extração após a migração 2, não têm trajetória: o piano roll
   mostra apenas os blocos de notas, sem erro.
-- O contorno é persistido em tabela própria; ele **não** é reenviado a cada edição de nota.
+- O contorno da referência é persistido em tabela própria; ele **não** é reenviado a cada
+  edição de nota.
+- A trajetória da execução é devolvida **apenas na resposta da comparação** e não é
+  persistida. Recarregar a página perde o relatório, a curva e os vereditos.
+- A trajetória da execução é projetada na linha do tempo da referência pelo deslocamento
+  global. Se o alinhamento errar, a curva inteira fica deslocada junto com as notas.
 - O MIDI importado não é alinhado ao áudio; a interface não valida se as durações
   coincidem.
 - Não é possível adicionar ou dividir notas pela interface; é preciso reimportar MIDI,
@@ -623,7 +643,7 @@ pnpm build
 - A interface não tem testes de DOM (o projeto não possui biblioteca de testes de
   componentes); só as funções puras e o cliente HTTP são testados.
 
-## 10. Próximos passos (Marco 2.7+)
+## 10. Próximos passos (Marco 2.8+)
 
 1. **Reprodução sincronizada com a captura** e compensação de latência do dispositivo, para
    treinar cantando junto com a referência.
@@ -664,8 +684,14 @@ schema, evitando migrações estruturais nessas etapas.
     continuar lá.
 12. Em **Comparar sua execução**, grave um trecho curto cantando as notas da referência (ou
     importe um WAV) e clique em **Comparar execução**. Confira a pontuação, o mapa com as
-    notas coloridas por veredito e a tabela por nota. Cante uma oitava acima de propósito e
-    confirme o veredito “Oitava”.
-13. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
-14. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
+    três camadas (referência, execução e trajetória) e a tabela por nota.
+13. No mapa, alterne o zoom vertical entre `Tudo`, 2 e 1 oitava, use o slider de navegação e
+    **Enquadrar**; confirme que a janela horizontal não perde o instante atual e que a
+    reprodução não reposiciona a janela vertical depois de um ajuste manual.
+14. Clique em uma nota e confira o painel compacto com referência, execução, desvio, tempo e
+    duração. Mova o playhead para perto de 180 s e confira o readout com a execução e a
+    referência; em silêncio deve aparecer “Sem pitch detectado”.
+15. Cante uma oitava acima de propósito e confirme o veredito “Oitava”.
+16. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
+17. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
     MIDI, extração, notas, trajetória, revisão, comparação e status.

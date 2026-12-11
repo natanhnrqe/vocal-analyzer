@@ -5,31 +5,32 @@ import { compareReferencePerformance } from '../../services/api/references'
 import type { ComparisonResult, NoteVerdict } from '../../types/comparison'
 import type { ReferenceTrackDetail } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
+import { ComparisonNoteDetails } from './ComparisonNoteDetails'
 import {
   VERDICT_CLASS,
   VERDICT_LABELS,
-  buildComparisonOverlay,
+  VERDICT_ORDER,
+  buildComparisonLayers,
+  describeSelection,
   formatCents,
   formatPercent,
   formatScore,
   formatSignedSeconds,
   noteLabel,
+  type ComparisonSelectionKind,
 } from './comparisonFormat'
 import { ReferencePianoRoll } from './ReferencePianoRoll'
 
 const COMPARISON_LIMITS = { maxBytes: 64 * 1024 * 1024, maxSeconds: 120 }
-const VERDICT_ORDER: NoteVerdict[] = [
-  'correct',
-  'sharp',
-  'flat',
-  'octave',
-  'wrong_note',
-  'missed',
-  'extra',
-]
 
 interface ReferenceComparisonProps {
   detail: ReferenceTrackDetail
+}
+
+interface SelectedRollNote {
+  kind: ComparisonSelectionKind
+  sourceId: string
+  noteId: string
 }
 
 export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
@@ -40,6 +41,8 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
   const [error, setError] = useState<string | null>(null)
   const [voice, setVoice] = useState('')
   const [start, setStart] = useState('')
+  const [selected, setSelected] = useState<SelectedRollNote | null>(null)
+  const [comparisonVersion, setComparisonVersion] = useState(0)
   const microphone = useMicrophone()
 
   const voices = useMemo(() => {
@@ -56,7 +59,30 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
     [previewUrl],
   )
 
-  const overlay = useMemo(() => (result ? buildComparisonOverlay(result) : []), [result])
+  const roll = useMemo(() => (result ? buildComparisonLayers(result) : null), [result])
+
+  const executionTrajectory = useMemo(
+    () =>
+      (result?.user_pitch_trajectory ?? []).map((sample) => ({
+        timeSeconds: sample.time_seconds,
+        frequencyHz: sample.frequency_hz,
+        confidence: sample.confidence,
+      })),
+    [result],
+  )
+
+  const focusStart = useMemo(() => {
+    const starts = (result?.user_notes ?? [])
+      .map((note) => note.start_seconds)
+      .filter((value) => Number.isFinite(value))
+    return starts.length > 0 ? Math.min(...starts) : null
+  }, [result])
+
+  const selection = useMemo(
+    () =>
+      selected && roll ? describeSelection(roll.index, selected.kind, selected.sourceId) : null,
+    [selected, roll],
+  )
 
   const blocked = busy !== null || microphone.state !== 'idle'
 
@@ -68,6 +94,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
       if (captured) {
         setAudio(captured)
         setResult(null)
+        setSelected(null)
       }
     } catch (failure) {
       setError(errorMessage(failure))
@@ -81,6 +108,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
     try {
       setAudio(await importAudio(file, COMPARISON_LIMITS))
       setResult(null)
+      setSelected(null)
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -104,6 +132,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
 
     setError(null)
     setResult(null)
+    setSelected(null)
     setBusy('compare')
     try {
       setResult(
@@ -112,11 +141,30 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
           startSeconds,
         }),
       )
+      setComparisonVersion((version) => version + 1)
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
       setBusy(null)
     }
+  }
+
+  function discardAudio() {
+    setAudio(null)
+    setResult(null)
+    setSelected(null)
+  }
+
+  function selectRollNote(note: { layer?: string; sourceId?: string; id: string } | null) {
+    if (!note) {
+      setSelected(null)
+      return
+    }
+    setSelected({
+      kind: note.layer === 'reference' ? 'reference' : 'identified',
+      sourceId: note.sourceId ?? note.id,
+      noteId: note.id,
+    })
   }
 
   const canCompare = Boolean(sequence && sequence.notes.length > 0)
@@ -171,7 +219,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
             )}
           </div>
 
-          {audio && (
+          {audio && !result && (
             <div className="comparison-audio">
               <audio src={previewUrl ?? undefined} controls preload="metadata" />
               <div className="comparison-audio__meta">
@@ -181,13 +229,27 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
               <button
                 type="button"
                 className="button button--ghost button--small"
-                onClick={() => {
-                  setAudio(null)
-                  setResult(null)
-                }}
+                onClick={discardAudio}
                 disabled={blocked}
               >
                 Descartar
+              </button>
+            </div>
+          )}
+
+          {audio && result && (
+            <div className="comparison-audio comparison-audio--compact">
+              <div className="comparison-audio__meta">
+                <strong>{audio.name}</strong>
+                <span>{audio.durationSeconds.toFixed(1)} s · comparação carregada</span>
+              </div>
+              <button
+                type="button"
+                className="button button--ghost button--small"
+                onClick={discardAudio}
+                disabled={blocked}
+              >
+                Nova execução
               </button>
             </div>
           )}
@@ -237,7 +299,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
             </p>
           )}
 
-          {result && (
+          {result && roll && (
             <div className="comparison-report">
               <div className="comparison-summary">
                 <div className="comparison-score">
@@ -282,7 +344,7 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
               </div>
 
               <div className="comparison-counts">
-                {VERDICT_ORDER.map((verdict) => {
+                {VERDICT_ORDER.map((verdict: NoteVerdict) => {
                   const count = result.summary[verdict]
                   if (count === 0) return null
                   return (
@@ -307,16 +369,42 @@ export function ReferenceComparison({ detail }: ReferenceComparisonProps) {
               <div>
                 <h4 className="comparison-subtitle">Mapa da comparação</h4>
                 <p className="comparison-hint">
-                  Referência em roxo; execução colorida por veredito. Notas faltantes aparecem
-                  tracejadas.
+                  Roxo: notas esperadas. Blocos coloridos: sua execução. Curva ciano: sua
+                  trajetória. Clique em uma nota para ver a avaliação.
                 </p>
                 <ReferencePianoRoll
-                  notes={overlay}
+                  key={comparisonVersion}
+                  notes={roll.executionNotes}
+                  referenceNotes={roll.referenceNotes}
+                  trajectory={executionTrajectory}
+                  trajectoryLabel="Sua execução"
                   durationSeconds={detail.duration_seconds}
-                  height={260}
-                  showPlayer={false}
+                  audioSrc={previewUrl ?? undefined}
+                  audioOffsetSeconds={result.alignment_offset_seconds}
+                  initialFocusSeconds={focusStart}
+                  height={300}
+                  showPlayer={true}
+                  selectedNoteId={selected?.noteId ?? null}
+                  onSelectNote={selectRollNote}
                   emptyMessage="Sem notas para exibir."
                 />
+                <ul
+                  className="comparison-verdict-legend"
+                  aria-label="Legenda dos vereditos da comparação"
+                >
+                  {VERDICT_ORDER.map((verdict) => (
+                    <li key={verdict}>
+                      <span
+                        className={`comparison-verdict-swatch comparison-verdict-swatch--${verdict}`}
+                        aria-hidden="true"
+                      />
+                      {VERDICT_LABELS[verdict]}
+                    </li>
+                  ))}
+                </ul>
+                {selection && (
+                  <ComparisonNoteDetails selection={selection} onClose={() => setSelected(null)} />
+                )}
               </div>
 
               <div>

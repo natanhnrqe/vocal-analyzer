@@ -112,6 +112,16 @@ class ComparisonSummaryModel(BaseModel):
     alignment_confidence: float = Field(ge=0, le=1)
 
 
+class ComparisonPitchSampleModel(BaseModel):
+    """Amostra da trajetória de execução na linha do tempo da referência."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    time_seconds: float
+    frequency_hz: float | None = Field(default=None, gt=0)
+    confidence: float = Field(ge=0, le=1)
+
+
 class ComparisonConfigModel(BaseModel):
     """Tolerâncias e janelas efetivamente usadas na comparação."""
 
@@ -148,6 +158,7 @@ class ComparisonResultModel(BaseModel):
     config: ComparisonConfigModel
     algorithm: AlgorithmInfoModel | None
     warnings: list[str]
+    user_pitch_trajectory: list[ComparisonPitchSampleModel]
 
     @classmethod
     def from_domain(
@@ -189,4 +200,12 @@ class ComparisonResultModel(BaseModel):
                 else None
             ),
             warnings=list(result.warnings),
+            user_pitch_trajectory=[
+                ComparisonPitchSampleModel(
+                    time_seconds=sample.time_seconds,
+                    frequency_hz=sample.frequency_hz,
+                    confidence=sample.confidence,
+                )
+                for sample in result.user_pitch_samples
+            ],
         )

@@ -14,7 +14,6 @@ import {
   zoomOptions,
 } from '../src/features/library/pianoRollModel.ts'
 import {
-  buildComparisonOverlay,
   formatCents,
   formatPercent,
   formatScore,
@@ -98,59 +97,6 @@ test('filtra notas visíveis e formata tempo', () => {
   assert.equal(formatRollTime(65), '1:05')
   assert.equal(midiToNoteLabel(60), 'C4')
   assert.equal(midiToNoteLabel(61), 'C♯4')
-})
-
-test('monta a sobreposição de referência e execução por veredito', () => {
-  const result = {
-    assessments: [
-      { reference_note_id: 'r1', user_note_id: 'u1', verdict: 'correct' },
-      { reference_note_id: 'r2', user_note_id: null, verdict: 'missed' },
-      { reference_note_id: null, user_note_id: 'u2', verdict: 'extra' },
-    ],
-    reference_notes: [
-      { id: 'r1', midi: 60, start_seconds: 0, end_seconds: 0.5 },
-      { id: 'r2', midi: 62, start_seconds: 0.5, end_seconds: 1 },
-    ],
-    user_notes: [
-      { id: 'u1', midi: 60, start_seconds: 0, end_seconds: 0.5 },
-      { id: 'u2', midi: 65, start_seconds: 1, end_seconds: 1.5 },
-    ],
-  }
-
-  const overlay = buildComparisonOverlay(result)
-
-  assert.deepEqual(overlay, [
-    {
-      id: 'reference-r1',
-      midi: 60,
-      startSeconds: 0,
-      endSeconds: 0.5,
-      tone: 'reference',
-      dashed: false,
-    },
-    {
-      id: 'reference-r2',
-      midi: 62,
-      startSeconds: 0.5,
-      endSeconds: 1,
-      tone: 'missed',
-      dashed: true,
-    },
-    {
-      id: 'execution-u1',
-      midi: 60,
-      startSeconds: 0,
-      endSeconds: 0.5,
-      tone: 'correct',
-    },
-    {
-      id: 'execution-u2',
-      midi: 65,
-      startSeconds: 1,
-      endSeconds: 1.5,
-      tone: 'extra',
-    },
-  ])
 })
 
 test('formata métricas e rótulos de nota', () => {

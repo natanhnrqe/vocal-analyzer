@@ -65,6 +65,8 @@ def test_exact_performance_scores_full_marks() -> None:
     assert summary.duration_accuracy == pytest.approx(1.0)
     assert summary.mean_absolute_cents == pytest.approx(0.0)
     assert result.warnings == ()
+    # O motor puro não conhece frames de áudio; o serviço preenche a trajetória.
+    assert result.user_pitch_samples == ()
 
 
 @pytest.mark.parametrize(

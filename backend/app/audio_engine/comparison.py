@@ -197,6 +197,42 @@ class NoteAssessment:
 
 
 @dataclass(frozen=True, slots=True)
+class ComparisonPitchSample:
+    """Amostra de F0 da execução já projetada na linha do tempo da referência.
+
+    ``frequency_hz`` nulo representa uma lacuna explícita (frame não vozeado).
+    O tempo pode ser negativo quando a execução começa antes do instante zero
+    da referência; a renderização só mostra o que cai na janela visível.
+    """
+
+    time_seconds: float
+    frequency_hz: float | None
+    confidence: float
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.time_seconds, bool)
+            or not isinstance(self.time_seconds, (int, float))
+            or not math.isfinite(float(self.time_seconds))
+        ):
+            raise ValueError("time_seconds deve ser finito.")
+        if self.frequency_hz is not None and (
+            isinstance(self.frequency_hz, bool)
+            or not isinstance(self.frequency_hz, (int, float))
+            or not math.isfinite(float(self.frequency_hz))
+            or self.frequency_hz <= 0
+        ):
+            raise ValueError("frequency_hz deve ser finito e positivo quando presente.")
+        if (
+            isinstance(self.confidence, bool)
+            or not isinstance(self.confidence, (int, float))
+            or not math.isfinite(float(self.confidence))
+            or not 0.0 <= self.confidence <= 1.0
+        ):
+            raise ValueError("confidence deve estar entre 0 e 1.")
+
+
+@dataclass(frozen=True, slots=True)
 class ComparisonSummary:
     """Agregado determinístico para a pontuação e o relatório."""
 
@@ -229,6 +265,7 @@ class ComparisonResult:
     summary: ComparisonSummary
     algorithm: AlgorithmInfo | None = None
     warnings: tuple[str, ...] = ()
+    user_pitch_samples: tuple[ComparisonPitchSample, ...] = ()
 
 
 def _pitch_weight(reference_midi: int, user_midi: int) -> float:
