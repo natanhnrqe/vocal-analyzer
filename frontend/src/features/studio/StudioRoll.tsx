@@ -46,6 +46,12 @@ import {
   formatStudioTime,
 } from './studioRollCanvas'
 import type { useSongSession } from './useSongSession'
+import {
+  overviewGrabOffset,
+  rulerMovement,
+  startRulerGesture,
+  timeAtPointer,
+} from './timelineNavigation'
 
 const PITCH_BOUNDS = { minMidi: MIDI_MIN, maxMidi: MIDI_MAX }
 const PITCH_ZOOM = [8, 12, 18, 24, 36, 48]
@@ -157,10 +163,16 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const { ref: canvasRef, width, height } = useMeasuredCanvas()
   const { ref: overviewRef, width: overviewWidth, height: overviewHeight } = useMeasuredCanvas()
   const overviewDrag = useRef<number | null>(null)
+  const rulerDrag = useRef<{
+    pointerId: number
+    gesture: ReturnType<typeof startRulerGesture>
+    dragging: boolean
+  } | null>(null)
   const {
     take,
     takeVersion,
     position,
+    previewPosition,
     duration,
     phase,
     microphone,
@@ -178,12 +190,20 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const [pitchZoom, setPitchZoom] = useState(0)
   const [pitchCenter, setPitchCenter] = useState(60)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
+  const [heldWindow, setHeldWindow] = useState<number | null>(null)
 
   const span = seconds === 0 ? duration : Math.min(seconds, duration)
   // Page ahead near the right edge and keep part of the previous phrase in view.
   const page = span * 0.65
   const followingStart = Math.floor(Math.max(0, position - span * 0.2) / page) * page
-  const start = clampViewStart(follow ? followingStart : requestedStart, span, duration)
+  const holding =
+    heldWindow !== null &&
+    (previewPosition !== null || (position >= heldWindow && position <= heldWindow + span))
+  const start = clampViewStart(
+    holding ? heldWindow : follow ? followingStart : requestedStart,
+    span,
+    duration,
+  )
   const end = start + span
 
   const guide = useMemo(() => buildPitchSegments(guideSamples), [guideSamples])
@@ -193,10 +213,10 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     [guideNotes, guide],
   )
   const contourVersion = span <= 48 || !playing ? takeVersion : Math.ceil(takeVersion / 3)
-  const showTake = microphoneActive && microphone !== 'opening'
+  const showTake = !take.isEmpty()
   const micSegments = useMemo(
-    () => (showTake && contourVersion !== 0 ? take.segments(start, end) : []),
-    [take, showTake, contourVersion, start, end],
+    () => (contourVersion !== 0 ? take.segments(start, end) : []),
+    [take, contourVersion, start, end],
   )
   const micExtremes = useMemo(() => pitchExtremes(micSegments), [micSegments])
   const localGuideNotes = useMemo(
@@ -273,8 +293,9 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     )
   }, [overviewRef, overviewWidth, overviewHeight, duration, guide, guideNotes, guideBounds])
 
-  const inspected = playing ? null : hoverTime
-  const readTime = inspected ?? position
+  const displayedPosition = previewPosition ?? position
+  const inspected = playing || previewPosition !== null ? null : hoverTime
+  const readTime = inspected ?? displayedPosition
   const micReading = showTake ? take.at(readTime, playing ? 0.18 : 0.035) : null
   const guideReading = readReferencePitch(guideSamples, readTime, selected?.midi)
   const micStatus =
@@ -282,7 +303,13 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
       ? 'Aguardando permissão…'
       : microphone === 'muted'
         ? 'Microfone sem sinal'
-        : 'Microfone ativo'
+        : session.draining
+          ? 'Finalizando captura…'
+          : playing
+            ? 'Microfone ativo'
+            : phase === 'paused'
+              ? 'Captura pausada'
+              : 'Microfone pronto'
   const micOutside =
     micExtremes.length > 0 && (micExtremes[0] < minMidi || micExtremes[1] > maxMidi)
 
@@ -297,6 +324,7 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
 
   function changeTimeZoom(value: number) {
     setHoverTime(null)
+    setHeldWindow(null)
     const nextSpan = value === 0 ? duration : Math.min(value, duration)
     if (!follow) {
       const anchor = selected ? (selected.startSeconds + selected.endSeconds) / 2 : position
@@ -315,11 +343,13 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
 
   function pan(next: number) {
     setHoverTime(null)
+    setHeldWindow(null)
     setFollow(false)
     setRequestedStart(clampViewStart(next, span, duration))
   }
 
   function restartFollowing() {
+    setHeldWindow(null)
     if (follow) setRequestedStart(start)
     setFollow(!follow)
   }
@@ -342,18 +372,62 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     editor.onSelect(note.id)
   }
 
-  function seekFromRuler(seconds: number) {
+  function seekFromEditor(seconds: number) {
     setHoverTime(null)
+    setHeldWindow(null)
     if (!follow && (seconds < start || seconds > end)) pan(seconds - span * 0.2)
     seek(seconds)
   }
 
-  function overviewTime(event: PointerEvent<HTMLDivElement>) {
+  function pressRuler(event: PointerEvent<HTMLDivElement>) {
+    if (!event.isPrimary || event.button !== 0) return
     const bounds = event.currentTarget.getBoundingClientRect()
-    return clamp((event.clientX - bounds.left) / bounds.width, 0, 1) * duration
+    rulerDrag.current = {
+      pointerId: event.pointerId,
+      gesture: startRulerGesture(
+        { left: bounds.left, width: bounds.width, start, end },
+        event.clientX,
+        position,
+      ),
+      dragging: false,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  const x = timeToX(position, layout)
+  function moveRuler(event: PointerEvent<HTMLDivElement>) {
+    const drag = rulerDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const { crossedThreshold, time } = rulerMovement(drag.gesture, event.clientX)
+    if (drag.dragging) session.previewScrub(time)
+    else if (crossedThreshold) {
+      drag.dragging = true
+      setHoverTime(null)
+      setHeldWindow(drag.gesture.window.start)
+      session.beginScrub(time)
+    }
+  }
+
+  function finishRuler(event: PointerEvent<HTMLDivElement>, cancel = false) {
+    const drag = rulerDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    rulerDrag.current = null
+    if (drag.dragging) {
+      if (!cancel) session.previewScrub(rulerMovement(drag.gesture, event.clientX).time)
+      session.finishScrub(cancel)
+    } else if (!cancel) {
+      seekFromEditor(timeAtPointer(drag.gesture.window, event.clientX))
+    }
+  }
+
+  function overviewTime(event: PointerEvent<HTMLDivElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return timeAtPointer(
+      { left: bounds.left, width: bounds.width, start: 0, end: duration },
+      event.clientX,
+    )
+  }
+
+  const x = timeToX(displayedPosition, layout)
   const excerptStart = excerpt && Math.max(excerpt.start, start)
   const excerptEnd = excerpt && Math.min(excerpt.end, end)
   const displayedZoom = seconds >= duration ? 0 : seconds
@@ -363,12 +437,12 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
         <div className="studio-roll-tools">
           <div className="studio-voices">
             <span className="reference-editor__curve-label">Voz de referência</span>
-            {microphoneActive && (
+            {(microphoneActive || showTake) && (
               <>
                 <span className="studio-microphone-status" role="status">
-                  {micStatus}
+                  {microphoneActive ? micStatus : 'Captura encerrada'}
                 </span>
-                {showTake && (
+                {microphone !== 'opening' && (
                   <MicrophoneReading reading={micReading?.pitch ?? null} fallback="Sem pitch" />
                 )}
                 {micOutside && (
@@ -477,7 +551,9 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
             onClick={(event) => {
               const point = plotPoint(event)
               if (point.x < gutter) return
-              editor.onSelect(hitEditorNote(shapes, point.x, point.y)?.id ?? null)
+              const note = hitEditorNote(shapes, point.x, point.y)
+              if (note) editor.onSelect(note.id)
+              else seekFromEditor(xToTime(point.x, layout))
             }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') editor.onSelect(null)
@@ -505,21 +581,31 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
             aria-label="Régua de reprodução"
             aria-valuemin={0}
             aria-valuemax={duration}
-            aria-valuenow={position}
-            aria-valuetext={formatStudioTime(position, true)}
+            aria-valuenow={displayedPosition}
+            aria-valuetext={formatStudioTime(displayedPosition, true)}
             onPointerEnter={() => setHoverTime(null)}
-            onClick={(event) => {
-              const bounds = event.currentTarget.getBoundingClientRect()
-              seekFromRuler(xToTime(gutter + event.clientX - bounds.left, layout))
-            }}
+            onPointerDown={pressRuler}
+            onPointerMove={moveRuler}
+            onPointerUp={(event) => finishRuler(event)}
+            onPointerCancel={(event) => finishRuler(event, true)}
+            onLostPointerCapture={(event) => finishRuler(event, true)}
             onKeyDown={(event) => {
+              if (event.key === 'Escape' && rulerDrag.current) {
+                event.preventDefault()
+                const pointerId = rulerDrag.current.pointerId
+                rulerDrag.current = null
+                session.finishScrub(true)
+                if (event.currentTarget.hasPointerCapture(pointerId))
+                  event.currentTarget.releasePointerCapture(pointerId)
+                return
+              }
               const next = timeFromKey(event, position, duration, event.shiftKey ? 5 : 1)
               if (next === null) return
               event.preventDefault()
-              seekFromRuler(clamp(next, 0, duration))
+              seekFromEditor(clamp(next, 0, duration))
             }}
           />
-          {position >= start && position <= end && (
+          {displayedPosition >= start && displayedPosition <= end && (
             <span className="studio-playhead" style={{ left: x }} aria-hidden="true" />
           )}
           {inspected !== null && (
@@ -549,7 +635,7 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
               onPointerDown={(event) => {
                 if (span >= duration || event.button !== 0) return
                 const time = overviewTime(event)
-                overviewDrag.current = time >= start && time <= end ? time - start : span / 2
+                overviewDrag.current = overviewGrabOffset(time, start, span)
                 event.currentTarget.setPointerCapture(event.pointerId)
                 event.currentTarget.focus()
                 pan(time - overviewDrag.current)
@@ -578,7 +664,7 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
               />
               <span
                 className="studio-overview__cursor"
-                style={{ left: `${(100 * position) / duration}%` }}
+                style={{ left: `${(100 * displayedPosition) / duration}%` }}
                 aria-hidden="true"
               />
             </div>

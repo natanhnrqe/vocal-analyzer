@@ -124,18 +124,37 @@ pnpm dev
 Acesse <http://localhost:5173> para abrir a **Biblioteca**. Importe ou selecione uma música
 e use **Analisar voz**. Se já houver notas, a ação padrão gera somente o contorno vocal.
 Selecione uma nota para inspecionar frequência e cents ou ouvir um trecho em repetição.
-Clique na régua para reposicionar o áudio e arraste a janela na visão geral para inspecionar
-outra passagem.
+Clique na régua ou numa área vazia da grade para posicionar a reprodução. Um clique na nota
+mantém a função de seleção. Arraste a janela na visão geral para mudar o trecho visível ou
+use **Música inteira** para alcançar qualquer instante na régua. O arraste do cursor mostra
+uma prévia do tempo. Se o áudio estava tocando, ele pausa durante o gesto e retoma no ponto
+escolhido ao soltar. **Esc** cancela o arraste.
 
 Na Biblioteca, clique em **Cantar junto** para ativar o microfone e em **Reproduzir** para
 praticar. Use fones para evitar que o acompanhamento entre no microfone. **Encerrar canto**
 desativa a captura. Se a sua extensão estiver fora da região visível, **Enquadrar vozes**
 ajusta a altura da grade quando você escolher.
 
-O menu **Ajustes do microfone** oferece compensação adicional para atrasos do seu
-dispositivo. Com **Cantar junto** ativo, pausar a reprodução permite inspecionar a
-captura. Se você voltar no tempo e cantar novamente, a captura anterior é substituída
-a partir desse ponto.
+Pausar interrompe o envio de amostras ao detector e mantém o microfone pronto para retomar.
+Retomadas, buscas e repetições abrem trechos separados da voz. Ao voltar no tempo e cantar
+novamente, as duas passagens continuam visíveis. A leitura prioriza a passagem mais recente
+no ponto consultado. Pausar, parar ou encerrar o canto preserva a curva em memória enquanto
+a referência estiver aberta. Use **Limpar sua voz** para descartá-la.
+
+### Relógio e latência
+
+A reprodução e o microfone usam o mesmo `AudioContext`. O Worklet marca o início da captura
+pela posição da amostra no contexto. O Worker devolve os tempos dos centros das janelas de
+análise. A Biblioteca converte esses tempos para a posição da música usando o início agendado
+da fonte e o trecho selecionado. O momento em que o Worker entrega a estimativa não entra
+no cálculo da posição.
+
+O playhead estima a posição audível pelo par de relógios de `getOutputTimestamp()`. Quando
+esse par está indisponível, usa o relógio do contexto com as latências de saída informadas
+pelo navegador. A posição da voz desconta a estimativa de saída e a latência de entrada
+reportada pelo microfone, quando disponível. **Ajustes do microfone** permite compensação
+adicional. A precisão depende do navegador e do dispositivo. Para medir o erro físico,
+use um retorno de áudio controlado com pulsos conhecidos.
 
 Para preparar a guia, use uma faixa que já contenha só voz, envie uma faixa vocal isolada
 da mesma versão e duração do acompanhamento ou use a separação com Demucs. Os detalhes

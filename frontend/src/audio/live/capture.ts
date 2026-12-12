@@ -12,6 +12,7 @@ import {
 
 interface LiveCapture {
   timeSeconds: () => number
+  setPaused: (paused: boolean) => void
   stop: () => void
 }
 
@@ -52,7 +53,18 @@ export function openLiveCapture(
   let origin: number | null = null
   let timeout: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  let paused = false
   let lastDiagnosticsLog = 0
+
+  function updateWorkletMute() {
+    worklet?.port.postMessage({ type: 'mute', muted: paused || (track?.muted ?? false) })
+  }
+
+  function setPaused(next: boolean) {
+    if (closed || next === paused) return
+    paused = next
+    updateWorkletMute()
+  }
 
   function stop() {
     if (closed) return
@@ -120,7 +132,7 @@ export function openLiveCapture(
 
     function updateMute() {
       const muted = track?.muted ?? false
-      node.port.postMessage({ type: 'mute', muted })
+      updateWorkletMute()
       if (origin !== null) callbacks.onMute?.(muted)
     }
 
@@ -156,7 +168,7 @@ export function openLiveCapture(
           console.info('[live-pitch] diagnostics', data.diagnostics)
         }
       }
-      if (origin !== null) callbacks.onEvents(data.events, origin / context.sampleRate)
+      if (origin !== null && !paused) callbacks.onEvents(data.events, origin / context.sampleRate)
       const ack: WorkerCommand = { type: 'ack', sessionId, firstSample: data.firstSample }
       receiver.postMessage(ack)
     }
@@ -178,6 +190,7 @@ export function openLiveCapture(
   return {
     timeSeconds: () =>
       origin === null ? 0 : Math.max(0, context.currentTime - origin / context.sampleRate),
+    setPaused,
     stop,
   }
 }

@@ -152,6 +152,11 @@ a.studio-action {
   top: 0;
   right: 0;
   cursor: ew-resize;
+  touch-action: none;
+}
+
+.studio-ruler-target:active {
+  cursor: grabbing;
 }
 
 .studio-ruler-target:focus-visible {

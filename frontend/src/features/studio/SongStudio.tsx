@@ -253,6 +253,8 @@ function SongSession({
   const loading = session.phase === 'loading'
   const opening = session.microphone === 'opening'
   const capturing = session.microphoneActive
+  const capturedPitch = !session.take.isEmpty()
+  const canOpenSettings = (!opening && capturing) || capturedPitch
 
   return (
     <section className="studio-workspace" aria-label="Editor da voz de referência">
@@ -276,7 +278,7 @@ function SongSession({
             <StudioIcon name="stop" size={17} />
           </button>
           <div className="studio-transport__time" aria-label="Tempo de reprodução">
-            <strong>{formatStudioTime(session.position, true)}</strong>
+            <strong>{formatStudioTime(session.previewPosition ?? session.position, true)}</strong>
             <span>/</span>
             <span>{formatStudioTime(session.duration)}</span>
           </div>
@@ -308,7 +310,7 @@ function SongSession({
             <StudioIcon name="mic" size={16} />
             {opening ? 'Cancelar ativação' : capturing ? 'Encerrar canto' : 'Cantar junto'}
           </button>
-          {capturing && !opening && (
+          {canOpenSettings && (
             <button
               className="studio-icon-button"
               type="button"
@@ -323,7 +325,7 @@ function SongSession({
         </div>
       </div>
 
-      {capturing && settings && (
+      {canOpenSettings && settings && (
         <div className="studio-settings">
           <label className="field">
             <span>Compensação adicional do microfone (ms)</span>
@@ -349,7 +351,7 @@ function SongSession({
             className="studio-action"
             type="button"
             onClick={session.clearTake}
-            disabled={playing || loading || session.take.isEmpty()}
+            disabled={playing || loading || session.draining || session.take.isEmpty()}
           >
             <StudioIcon name="reset" size={16} /> Limpar sua voz
           </button>
