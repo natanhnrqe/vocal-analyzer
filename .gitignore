@@ -51,3 +51,5 @@ desktop/src-tauri/target/
 # Dados locais da biblioteca de referências
 
 backend/data/
+
+test

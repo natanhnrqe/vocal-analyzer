@@ -150,6 +150,7 @@ function MicrophoneReading({
               {Math.round(reading.cents) > 0 ? '+' : ''}
               {Math.round(reading.cents)} ¢
             </span>
+            <span title="Confiança da detecção">{Math.round(reading.confidence * 100)}%</span>
           </>
         ) : (
           <span>{fallback}</span>
@@ -443,7 +444,16 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
                   {microphoneActive ? micStatus : 'Captura encerrada'}
                 </span>
                 {microphone !== 'opening' && (
-                  <MicrophoneReading reading={micReading?.pitch ?? null} fallback="Sem pitch" />
+                  <MicrophoneReading
+                    reading={micReading?.pitch ?? null}
+                    fallback={
+                      microphone === 'muted'
+                        ? 'Microfone sem sinal'
+                        : microphoneActive
+                          ? 'Silêncio'
+                          : 'Sem pitch'
+                    }
+                  />
                 )}
                 {micOutside && (
                   <button

@@ -265,6 +265,41 @@ Critérios verificados nesta etapa:
 - [x] Validação manual com “Creep (Vocals Only)” nos dois Runs, preservando a inflexão
       400→380,66→396 Hz e mostrando as três camadas.
 
+### Marco 2.8 — Canto junto com a referência em tempo real (concluído)
+
+- A Biblioteca passou a reproduzir a referência e capturar o microfone no mesmo
+  `AudioContext`, reutilizando o detector YIN, o `pitchTracker` e o Worker do Marco 1 sem
+  alterar thresholds, correção de oitava, filtros ou segmentação. Playhead, voz, grade,
+  zoom e navegação usam a mesma linha do tempo e o mesmo sistema de coordenadas.
+- O botão **Cantar junto** ativa o microfone; **Reproduzir** inicia a referência. A voz
+  aparece como trajetória contínua verde-água/ciano sobre o piano roll existente, com pitch
+  e oitava absolutos. Silêncio, pausas e trechos separados interrompem o traço; o frontend
+  não liga passagens distintas.
+- O readout mostra nota, Hz, oitava, cents em relação à nota mais próxima, confiança e
+  estado de silêncio. Pausar interrompe o envio de amostras; retomar, buscar ou repetir abre
+  uma nova passagem. **Limpar sua voz** descarta a captura.
+- A trajetória existe apenas em memória: áudio, gravações, histórico e pontuação não são
+  persistidos. Trocar de referência desmonta a sessão e libera microfone, contexto e
+  buffers. A atualização é incremental e o desenho decima por coluna de pixel preservando
+  os extremos.
+- O alinhamento desconta a latência de saída e a latência de entrada reportada, com
+  compensação manual em **Ajustes do microfone**. A precisão depende do navegador e do
+  dispositivo.
+
+Critérios verificados nesta etapa:
+
+- [x] Referência e microfone compartilham grade, escala vertical, playhead, zoom e navegação.
+- [x] Voz contínua com altura absoluta; silêncio e passagens separadas não são ligados.
+- [x] Pausa/retomada, seek, repetição e encerramento mantêm os timestamps sem deslocar o traço.
+- [x] Readout com nota, Hz, oitava, cents, confiança e silêncio, sem pontuação.
+- [x] Captura temporária, sem persistir áudio, histórico ou pontuação.
+- [x] Testes cobrem incrementalidade, Hz→Y, timestamps, silêncio, baixa confiança,
+      descontinuidades, pausa/retomada, seek, troca de referência, encerramento, descarte
+      e decimação.
+- [ ] Validação manual com “Creep (Vocals Only)”, fones e microfone real, incluindo oitava
+      diferente, vibrato e pausas — procedimento em
+      [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md).
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -283,10 +318,10 @@ Critérios verificados nesta etapa:
 | T2.12 | Integrar separação automática, se aprovada. | T2.11 |
 
 **Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5; o Marco 2.6 adicionou a
-trajetória vocal contínua como camada de representação e o Marco 2.7 estendeu a comparação
-com três camadas, zoom vertical e seleção. T2.5 está parcial: o alinhamento é um
-deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12 continuam pendentes por
-decisão de escopo (sem Demucs nesta fase).
+trajetória vocal contínua, o Marco 2.7 estendeu a comparação e o Marco 2.8 entregou a
+reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca. T2.5 continua parcial:
+o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12
+continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 
 ### Dependências
 
@@ -298,8 +333,8 @@ decisão de escopo (sem Demucs nesta fase).
 
 - [x] Biblioteca local permite importar, editar e excluir referências com áudio.
 - [ ] Catálogo lista músicas e permite escolher tonalidade.
-- [ ] Referência toca sincronizada com a captura (hoje o playhead segue o áudio; a captura é
-  feita separadamente, antes da comparação).
+- [x] Referência toca sincronizada com a captura: a voz do microfone é exibida em tempo real
+  sobre a linha do tempo da referência (Marco 2.8).
 - [x] Comparação identifica acertos, desafinações e erros de oitava.
 - [x] Erro de 12 semitons é classificado como oitava, não como desafinação genérica.
 - [x] Relatório mostra acertos e erros no piano roll.

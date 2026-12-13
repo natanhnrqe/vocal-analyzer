@@ -108,3 +108,29 @@ test('keeps both sides of a backward seek on separate passes and uses the latest
   take.clear()
   assert.equal(take.isEmpty(), true)
 })
+
+test('updates the take incrementally and keeps sessions independent on clear', () => {
+  const first = createSongTake()
+  const second = createSongTake()
+  const initial = first.version()
+
+  first.append([frame(1)])
+  assert.ok(first.version() > initial)
+  const afterFirst = first.version()
+  first.append([frame(1.012)])
+  assert.ok(first.version() > afterFirst)
+  assert.equal(second.isEmpty(), true)
+
+  first.breakPass()
+  first.append([frame(2)])
+  assert.deepEqual(
+    first.segments(0, 3).map((segment) => segment[0].timeSeconds),
+    [1, 2],
+  )
+  assert.deepEqual(second.segments(0, 3), [])
+
+  first.clear()
+  assert.equal(first.isEmpty(), true)
+  assert.deepEqual(first.segments(0, 3), [])
+  assert.ok(first.version() > afterFirst)
+})
