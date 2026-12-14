@@ -143,6 +143,57 @@ function drawContour(
   ctx.restore()
 }
 
+export interface StudioRollLayers {
+  reference: boolean
+  execution: boolean
+}
+
+export interface StudioRollSelection {
+  startSeconds: number
+  endSeconds: number
+}
+
+export interface StudioRollGap {
+  startSeconds: number
+  endSeconds: number
+}
+
+function drawSelection(
+  ctx: CanvasRenderingContext2D,
+  layout: PianoRollLayout,
+  selection: StudioRollSelection | null,
+  gaps: readonly StudioRollGap[],
+) {
+  if (!selection || selection.endSeconds <= selection.startSeconds) return
+  const start = Math.max(selection.startSeconds, layout.startSeconds)
+  const end = Math.min(selection.endSeconds, layout.endSeconds)
+  if (end <= start) return
+  const left = timeToX(start, layout)
+  const right = timeToX(end, layout)
+  const height = layout.plotBottom - layout.top
+  ctx.save()
+  ctx.fillStyle = 'rgba(0, 118, 111, .09)'
+  ctx.fillRect(left, layout.top, right - left, height)
+  ctx.fillStyle = 'rgba(111, 51, 37, .30)'
+  for (const gap of gaps) {
+    const gapStart = Math.max(start, gap.startSeconds)
+    const gapEnd = Math.min(end, gap.endSeconds)
+    if (gapEnd <= gapStart) continue
+    const gapLeft = timeToX(gapStart, layout)
+    const gapWidth = timeToX(gapEnd, layout) - gapLeft
+    ctx.fillRect(gapLeft, layout.plotBottom - 5, gapWidth, 5)
+  }
+  ctx.strokeStyle = 'rgba(0, 118, 111, .55)'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(Math.round(left) + 0.5, layout.top)
+  ctx.lineTo(Math.round(left) + 0.5, layout.plotBottom)
+  ctx.moveTo(Math.round(right) - 0.5, layout.top)
+  ctx.lineTo(Math.round(right) - 0.5, layout.plotBottom)
+  ctx.stroke()
+  ctx.restore()
+}
+
 export function drawStudioRoll(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -152,6 +203,9 @@ export function drawStudioRoll(
   microphone: readonly PianoRollPitchSegment[],
   shapes: readonly EditorNoteShape[],
   selected: string | null,
+  layers: StudioRollLayers = { reference: true, execution: true },
+  selection: StudioRollSelection | null = null,
+  gaps: readonly StudioRollGap[] = [],
 ) {
   const ink = LIBRARY_GRID
   const { left, top, plotWidth, plotBottom, rowHeight, minMidi, maxMidi } = layout
@@ -214,11 +268,12 @@ export function drawStudioRoll(
   ctx.beginPath()
   ctx.rect(left, top, plotWidth, plotBottom - top)
   ctx.clip()
+  drawSelection(ctx, layout, selection, gaps)
   const liveStrokes = buildPitchStrokes(microphone, layout)
-  drawEditorNotes(ctx, shapes, layout, selected)
+  if (layers.reference) drawEditorNotes(ctx, shapes, layout, selected)
   // The microphone remains visible on both sides of an exactly overlapping reference.
-  drawContour(ctx, liveStrokes, '#00766f', 3)
-  drawContour(ctx, guide, '#6f3325', 1.55)
+  if (layers.execution) drawContour(ctx, liveStrokes, '#00766f', 3)
+  if (layers.reference) drawContour(ctx, guide, '#6f3325', 1.55)
   ctx.restore()
 }
 

@@ -1,12 +1,14 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marcos 2.1 a 2.8 — concluídos.** A biblioteca importa áudio e MIDI, extrai melodia,
-> revisa notas, exibe um **piano roll com playhead sincronizado ao áudio**, **compara uma
-> execução do usuário com a referência** — com alinhamento, classificação por nota, pontuação
-> e mapa de três camadas — e permite **cantar junto com a referência em tempo real**. A voz
-> do microfone aparece como trajetória contínua na mesma grade, com readout de nota, Hz,
-> oitava, cents, confiança e silêncio. A captura é temporária: as execuções, o áudio do
-> microfone e o histórico não são persistidos.
+> **Marcos 2.1 a 2.8 — concluídos. Marco 2.9 implementado; validação manual pendente.**
+> A biblioteca importa áudio e MIDI, extrai melodia, revisa notas, exibe um **piano roll com
+> playhead sincronizado ao áudio**, **compara uma execução do usuário com a referência** — com
+> alinhamento, classificação por nota, pontuação e mapa de três camadas —, permite **cantar
+> junto com a referência em tempo real** e **finalizar a execução para revisá-la no mesmo
+> editor**. A voz do microfone aparece como trajetória contínua na mesma grade, com readout de
+> nota, Hz, oitava, cents, confiança e silêncio; trechos selecionados recebem métricas
+> objetivas e comparação temporal com a referência. A captura é temporária: as execuções, o
+> áudio do microfone e o histórico não são persistidos.
 
 ## 1. Objetivo e escopo
 
@@ -20,14 +22,16 @@ combina:
 
 A biblioteca entrega **importar, listar, consultar, editar metadados, consultar o estado,
 excluir, reproduzir o áudio em piano roll sincronizado, importar MIDI, extrair melodia,
-revisar/editar notas, comparar uma execução com pontuação e relatório e cantar junto com a
-referência em tempo real**.
+revisar/editar notas, comparar uma execução com pontuação e relatório, cantar junto com a
+referência em tempo real e revisar a execução cantada com métricas objetivas no mesmo editor**.
 
 ### Fora do escopo
 
 - Calibração automática da latência do dispositivo (o Marco 2.8 oferece compensação manual).
 - Separação de voz (Demucs) e remoção de vocais.
 - Persistência de execuções, histórico de tentativas e ranking.
+- Pontuação, nota final, medalha ou classificação automática de qualidade vocal na revisão
+  em tempo real do Marco 2.9.
 - Adicionar notas manualmente pela interface ou dividir uma nota em duas.
 - Alinhamento por onsets com DTW ou comparação polifônica de vozes simultâneas.
 - Autenticação, multiusuário e servidor remoto.
@@ -504,11 +508,13 @@ frontend/src/
 │   └── LibraryPage.css        # identidade visual reaproveitada
 ├── features/studio/
 │   ├── SongStudio.tsx         # editor da referência, transporte e “Cantar junto”
-│   ├── StudioRoll.tsx         # piano roll, zoom, playhead e curva do microfone
-│   ├── songSession.ts         # reprodução, captura, latência, seek e pausa/retomada
-│   ├── songTake.ts            # passagens temporárias da voz e leitura no playhead
+│   ├── StudioRoll.tsx         # piano roll, zoom, playhead, seleção e curva do microfone
+│   ├── ExecutionReview.tsx    # métricas objetivas do trecho selecionado e comparação
+│   ├── executionAnalysis.ts   # recorte, lacunas, Hz/cents/estabilidade e pareamento temporal
+│   ├── songSession.ts         # reprodução, captura, finalização, latência, seek e pausa
+│   ├── songTake.ts            # passagens temporárias da voz e leitura por janela
 │   ├── sessionTiming.ts       # relógio audível, alinhamento e repetição de trecho
-│   ├── studioRollCanvas.ts    # desenho da grade, blocos e trajetórias
+│   ├── studioRollCanvas.ts    # desenho da grade, blocos, trajetórias e destaques
 │   └── useSongSession.ts      # ciclo de vida da sessão
 ├── audio/live/                # worklet PCM, Worker YIN e pitch tracker existentes
 ├── services/api/references.ts # cliente HTTP tipado (inclui /compare)
@@ -534,7 +540,18 @@ Funcionalidades:
   como trajetória verde-água/ciano, com pitch e oitava reais; silêncio, pausas, buscas e
   repetições criam trechos separados, sem ligações artificiais. O readout mostra nota, Hz,
   oitava, cents em relação à nota mais próxima, confiança e silêncio. A captura fica só em
-  memória e é descartada ao trocar de referência ou usar **Limpar sua voz**.
+  memória e é descartada ao trocar de referência ou usar **Descartar execução**.
+- **Finalizar e revisar a execução**: **Finalizar execução** desconecta o microfone,
+  interrompe a reprodução e preserva a captura em memória. O editor entra em revisão sem abrir
+  outra tela; é possível navegar, reproduzir a referência e alternar as camadas de referência
+  e execução. **Nova execução** limpa a captura anterior antes de reabrir o microfone.
+  Arrastar sobre a grade seleciona um trecho e o painel lateral mostra nota predominante,
+  oitava, Hz mediano, cents em relação à nota mais próxima, Hz mínimo/máximo, estabilidade,
+  duração analisável, proporção de pitch válido e lacunas (captura, baixa confiança, silêncio).
+  Quando há contorno de referência nos mesmos instantes, também mostra frequência de
+  referência, frequência capturada, diferença bruta em cents e diferença de oitava. Regiões
+  sem pitch confiável não recebem valores inventados. Não há pontuação, nota final, ranking
+  nem classificação automática.
 - **Importar MIDI** pelo seletor de arquivo; a sequência anterior é substituída.
 - **Extrair melodia** do áudio com confirmação explícita, avisando que a análise pode
   demorar e substitui as notas atuais.
@@ -599,6 +616,12 @@ encerramento, falha de permissão, perda do dispositivo e liberação de recurso
 `tests/studioSession.test.mjs` (alinhamento de passagens, leitura no playhead, trechos
 separados, descarte, independência entre sessões e incrementalidade da versão da captura).
 
+A revisão do Marco 2.9 é coberta por `tests/songReview.test.mjs` (finalização, liberação do
+microfone, preservação e navegação, descarte, nova execução sem contaminação, troca de
+referência e ausência de persistência) e por `tests/executionAnalysis.test.mjs` (frequências
+correspondentes, Hz→cents, diferença de oitava, regiões sem pitch, pausas/lacunas, passagens
+por seek, Hz mínimo/máximo, estabilidade, recorte por janela e ausência de pontuação).
+
 ### Comandos
 
 ```bash
@@ -638,11 +661,22 @@ pnpm build
   coincidem.
 - Não é possível adicionar ou dividir notas pela interface; é preciso reimportar MIDI,
   reextrair ou editar as notas existentes.
-- **Cantar junto** exibe a voz em tempo real, mas não avalia a execução: não há pontuação,
-  veredito nem alinhamento elástico durante a prática. A comparação continua sendo um passo
-  offline, após a captura.
-- A voz do microfone e o histórico da sessão não são persistidos; recarregar a página ou
-  trocar de referência descarta a curva. O Marco 2.8 não grava áudio.
+- **Cantar junto** e a **revisão** mostram métricas objetivas, mas não emitem nota final,
+  pontuação, ranking, medalha, aprovado/reprovado nem classificação automática de qualidade
+  vocal.
+- A voz do microfone, as métricas e o histórico da sessão não são persistidos; recarregar a
+  página, usar **Descartar execução** ou trocar de referência descarta a curva. Os Marcos 2.8
+  e 2.9 não gravam áudio.
+- A comparação do Marco 2.9 é **temporal**: casa amostras da execução e da referência na mesma
+  linha do tempo dentro de uma tolerância fixa. Não há alinhamento elástico/DTW nem correção
+  de atraso por trecho; se o cantor acelerar, atrasar ou pular compassos, o trecho fica
+  desalinhado e a diferença em cents deve ser lida com cautela.
+- Silêncio, lacuna de captura e baixa confiança aparecem como lacunas e não entram no cálculo
+  de Hz, cents ou estabilidade. Seleções muito curtas podem ter menos de três amostras e
+  exibir **dados insuficientes**, sem valores estimados.
+- A diferença de oitava só é exibida quando a relação é consistente na maioria das amostras;
+  caso contrário aparece como **não consistente**. Nenhuma oitava é deslocada automaticamente
+  para aproximar a execução da referência.
 - A precisão temporal depende do navegador, do dispositivo e da latência informada. A
   compensação é manual; não há calibração automática.
 - O alinhamento é **um deslocamento global**, não um alinhamento elástico por onsets/DTW.
@@ -670,18 +704,21 @@ pnpm build
 - A interface não tem testes de DOM (o projeto não possui biblioteca de testes de
   componentes); só as funções puras e o cliente HTTP são testados.
 
-## 10. Próximos passos (Marco 2.9+)
+## 10. Próximos passos (Marco 3.0+)
 
-1. **Calibração automática de latência** por retorno de áudio controlado, reduzindo o ajuste
-   manual disponível no Marco 2.8.
-2. **Alinhamento elástico** (onsets + DTW) no lugar do deslocamento global, tolerando
-   mudanças de andamento do cantor.
-3. **Persistência das execuções** com histórico, evolução da pontuação e comparação entre
+1. **Validação manual do Marco 2.9** com microfone e fones reais e correções de usabilidade
+   encontradas nessa validação.
+2. **Calibração automática de latência** por retorno de áudio controlado, reduzindo o ajuste
+   manual disponível nos Marcos 2.8/2.9.
+3. **Alinhamento elástico** (onsets + DTW) no lugar do deslocamento global, tolerando
+   mudanças de andamento do cantor. A revisão do Marco 2.9 continua usando pareamento
+   temporal estrito e não faz esse alinhamento.
+4. **Persistência das execuções** com histórico, evolução das métricas e comparação entre
    tentativas — exige novas tabelas e uma decisão de retenção de áudio.
-4. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
-5. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
+5. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
+6. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
    progresso/cancelamento.
-6. **Avaliação de Demucs** para isolar vocais, mantendo referências pré-analisadas como
+7. **Avaliação de Demucs** para isolar vocais, mantendo referências pré-analisadas como
    caminho padrão.
 
 O modelo já suporta notas repetidas, múltiplas vozes, origem por nota e versionamento de
@@ -713,7 +750,7 @@ schema, evitando migrações estruturais nessas etapas.
 11. Pause, retome, arraste a régua e use **Música inteira**; confirme que a voz e a
     referência permanecem alinhadas. Use **Enquadrar vozes** se a extensão sair da grade.
 12. Encerre o canto e troque de referência; confirme que a curva anterior não reaparece.
-    **Limpar sua voz** descarta a captura sem apagar a referência.
+    **Descartar execução** limpa a captura sem apagar a referência.
 13. Abra os detalhes, edite título e artista e confirme a atualização na lista.
 14. Confira em `backend/data/reference_audio/<id>/audio.<fmt>` que o arquivo existe e que
     o nome enviado não virou caminho.
@@ -732,3 +769,44 @@ schema, evitando migrações estruturais nessas etapas.
 20. Exclua com confirmação e verifique que o cartão e o diretório do áudio sumiram.
 21. Consulte `http://localhost:8000/docs` e teste os endpoints de lista, detalhe, áudio,
     MIDI, extração, notas, trajetória, revisão, comparação e status.
+
+## 12. Verificação manual do Marco 2.9
+
+> **Não executada neste ambiente.** A validação abaixo exige microfone e fones físicos e o
+> arquivo local `test/Radiohead - Creep (Vocals Only).wav`. O ambiente de desenvolvimento
+> usado para implementar o marco não oferece entrada de áudio confiável; por isso o Marco 2.9
+> permanece **implementado, mas não declarado concluído** até esta verificação.
+
+Pré-requisitos: backend e frontend em execução, referência importada a partir de
+`test/Radiohead - Creep (Vocals Only).wav`, microfone e fones conectados, volume da referência
+audível e **Ajustes do microfone** disponíveis.
+
+1. **Preparação**: clique em **Cantar junto** e confirme o estado “Preparando captura…” até a
+   permissão ser concedida; o botão vira **Finalizar execução**.
+2. **Captura**: reproduza e cante; confirme a trajetória ciano/verde-água, o playhead e o
+   readout de nota/Hz/oitava/cents/confiança acompanhando a mesma linha do tempo.
+3. **Pausa**: pause a reprodução; a captura para e o estado mostra “Captura pausada”. Retome
+   e confirme que a curva continua sem ligar o trecho pausado ao retomado.
+4. **Finalização**: clique em **Finalizar execução**; o microfone é liberado, a posição é
+   preservada, o estado mostra “Execução finalizada · revisão” e a curva continua visível sem
+   novos dados.
+5. **Navegação sem captura**: reproduza a referência, arraste a régua, use zoom horizontal e
+   vertical e alterne **Referência**/**Execução**; confirme que eixos, playhead, zoom e
+   navegação são compartilhados e que ocultar uma camada não apaga a outra.
+6. **Seleção e métricas**: arraste sobre um trecho cantado e confirme nota predominante,
+   oitava, Hz mediano, cents vs. nota mais próxima, Hz mínimo/máximo, estabilidade, duração
+   analisável, proporção de pitch válido e lacunas. Selecione um trecho silencioso e confirme
+   **dados insuficientes**, sem valores inventados.
+7. **Referência correspondente**: no mesmo trecho, confira frequência de referência,
+   frequência capturada, diferença bruta em cents e diferença de oitava. Confirme que os
+   cents “vs. nota mais próxima” e “vs. referência” são exibidos como medidas distintas.
+8. **Oitava e desalinhamento**: cante deliberadamente uma oitava acima/abaixo e depois
+   atrase/acelere no meio do trecho. Confirme que a oitava real é preservada, que a diferença
+   de oitava aparece quando consistente e que o desalinhamento limita o pareamento temporal
+   sem correção automática/DTW.
+9. **Nova execução e descarte**: use **Nova execução**, confirme que a captura anterior é
+   limpa antes de abrir o microfone e que a nova curva não mistura amostras antigas. Use
+   **Descartar execução** e confirme que a curva e o painel de revisão somem.
+10. **Troca de referência e memória**: troque de referência e volte; confirme que a execução
+    anterior não reaparece, que nenhum áudio foi gravado em disco e que recarregar a página
+    perde a captura. Confirme também que não há nota final, pontuação, ranking ou medalha.

@@ -254,7 +254,26 @@ function SongSession({
   const opening = session.microphone === 'opening'
   const capturing = session.microphoneActive
   const capturedPitch = !session.take.isEmpty()
+  const reviewing = session.reviewing
+  const pausedTake = capturedPitch && !capturing && !reviewing
   const canOpenSettings = (!opening && capturing) || capturedPitch
+  const singLabel = opening
+    ? 'Cancelar ativação'
+    : capturing
+      ? 'Finalizar execução'
+      : reviewing
+        ? 'Nova execução'
+        : pausedTake
+          ? 'Retomar captura'
+          : 'Cantar junto'
+
+  function toggleCapture() {
+    setSettings(false)
+    if (opening) session.toggleMicrophone()
+    else if (capturing) session.finishCapture()
+    else if (reviewing) session.startNewTake()
+    else session.toggleMicrophone()
+  }
 
   return (
     <section className="studio-workspace" aria-label="Editor da voz de referência">
@@ -302,14 +321,22 @@ function SongSession({
             className="studio-action studio-go-sing"
             type="button"
             aria-pressed={capturing}
-            onClick={() => {
-              setSettings(false)
-              session.toggleMicrophone()
-            }}
+            onClick={toggleCapture}
           >
             <StudioIcon name="mic" size={16} />
-            {opening ? 'Cancelar ativação' : capturing ? 'Encerrar canto' : 'Cantar junto'}
+            {singLabel}
           </button>
+          {reviewing && (
+            <button
+              className="studio-icon-button"
+              type="button"
+              title="Descartar execução"
+              aria-label="Descartar execução"
+              onClick={session.discardTake}
+            >
+              <StudioIcon name="trash" size={16} />
+            </button>
+          )}
           {canOpenSettings && (
             <button
               className="studio-icon-button"
@@ -324,6 +351,13 @@ function SongSession({
           )}
         </div>
       </div>
+
+      {reviewing && (
+        <p className="studio-message studio-review-status" role="status">
+          Execução finalizada e preservada apenas em memória. Navegue pelo piano roll e arraste
+          sobre a grade para revisar um trecho; o microfone já foi liberado.
+        </p>
+      )}
 
       {canOpenSettings && settings && (
         <div className="studio-settings">
@@ -350,10 +384,10 @@ function SongSession({
           <button
             className="studio-action"
             type="button"
-            onClick={session.clearTake}
+            onClick={session.discardTake}
             disabled={playing || loading || session.draining || session.take.isEmpty()}
           >
-            <StudioIcon name="reset" size={16} /> Limpar sua voz
+            <StudioIcon name="reset" size={16} /> Descartar execução
           </button>
         </div>
       )}

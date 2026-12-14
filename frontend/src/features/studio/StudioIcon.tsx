@@ -41,6 +41,11 @@ const shapes = {
   ),
   up: <path d="m7 14 5-5 5 5" />,
   down: <path d="m7 10 5 5 5-5" />,
+  trash: (
+    <>
+      <path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </>
+  ),
 }
 
 export function StudioIcon({ name, size = 18 }: { name: keyof typeof shapes; size?: number }) {

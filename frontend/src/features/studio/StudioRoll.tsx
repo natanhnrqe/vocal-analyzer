@@ -39,6 +39,8 @@ import {
   readReferencePitch,
 } from '../library/referenceBlobs'
 import { StudioIcon } from './StudioIcon'
+import { analyzeExecutionRegion } from './executionAnalysis'
+import { ExecutionReview, type ExecutionSelection } from './ExecutionReview'
 import {
   contextFor,
   drawStudioOverview,
@@ -172,12 +174,14 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const {
     take,
     takeVersion,
+    takeId,
     position,
     previewPosition,
     duration,
     phase,
     microphone,
     microphoneActive,
+    reviewing,
     seek,
     excerpt,
   } = session
@@ -192,6 +196,16 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const [pitchCenter, setPitchCenter] = useState(60)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
   const [heldWindow, setHeldWindow] = useState<number | null>(null)
+  const [showReference, setShowReference] = useState(true)
+  const [showExecution, setShowExecution] = useState(true)
+  const [selection, setSelection] = useState<(ExecutionSelection & { takeId: number }) | null>(null)
+  const selectionDrag = useRef<{
+    pointerId: number
+    startX: number
+    startSeconds: number
+    moved: boolean
+  } | null>(null)
+  const skipClick = useRef(false)
 
   const span = seconds === 0 ? duration : Math.min(seconds, duration)
   // Page ahead near the right edge and keep part of the previous phrase in view.
@@ -216,8 +230,26 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const contourVersion = span <= 48 || !playing ? takeVersion : Math.ceil(takeVersion / 3)
   const showTake = !take.isEmpty()
   const micSegments = useMemo(
-    () => (contourVersion !== 0 ? take.segments(start, end) : []),
-    [take, contourVersion, start, end],
+    () => (showExecution && contourVersion !== 0 ? take.segments(start, end) : []),
+    [take, contourVersion, start, end, showExecution],
+  )
+  const selectionWindow = useMemo<ExecutionSelection | null>(() => {
+    if (!selection || selection.takeId !== takeId) return null
+    const startSeconds = clamp(selection.startSeconds, 0, duration)
+    const endSeconds = clamp(selection.endSeconds, 0, duration)
+    return endSeconds - startSeconds >= 0.01 ? { startSeconds, endSeconds } : null
+  }, [selection, duration, takeId])
+  const executionAnalysis = useMemo(
+    () =>
+      selectionWindow && showTake && takeVersion > 0
+        ? analyzeExecutionRegion(
+            take,
+            selectionWindow.startSeconds,
+            selectionWindow.endSeconds,
+            guideSamples,
+          )
+        : null,
+    [take, takeVersion, selectionWindow, showTake, guideSamples],
   )
   const micExtremes = useMemo(() => pitchExtremes(micSegments), [micSegments])
   const localGuideNotes = useMemo(
@@ -268,8 +300,33 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     if (!canvasRef.current || width <= 0 || height <= 32) return
     const ctx = contextFor(canvasRef.current, width, height)
     if (ctx)
-      drawStudioRoll(ctx, width, height, layout, guideStrokes, micSegments, shapes, selectedId)
-  }, [canvasRef, width, height, layout, guideStrokes, micSegments, shapes, selectedId])
+      drawStudioRoll(
+        ctx,
+        width,
+        height,
+        layout,
+        guideStrokes,
+        micSegments,
+        shapes,
+        selectedId,
+        { reference: showReference, execution: showExecution },
+        selectionWindow,
+        executionAnalysis?.gaps ?? [],
+      )
+  }, [
+    canvasRef,
+    width,
+    height,
+    layout,
+    guideStrokes,
+    micSegments,
+    shapes,
+    selectedId,
+    showReference,
+    showExecution,
+    selectionWindow,
+    executionAnalysis,
+  ])
 
   useEffect(() => {
     if (!overviewRef.current || overviewWidth <= 0 || overviewHeight <= 0) return
@@ -297,22 +354,26 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const displayedPosition = previewPosition ?? position
   const inspected = playing || previewPosition !== null ? null : hoverTime
   const readTime = inspected ?? displayedPosition
-  const micReading = showTake ? take.at(readTime, playing ? 0.18 : 0.035) : null
+  const micReading = showExecution && showTake ? take.at(readTime, playing ? 0.18 : 0.035) : null
   const guideReading = readReferencePitch(guideSamples, readTime, selected?.midi)
   const micStatus =
     microphone === 'opening'
-      ? 'Aguardando permissão…'
+      ? 'Preparando captura…'
       : microphone === 'muted'
         ? 'Microfone sem sinal'
         : session.draining
           ? 'Finalizando captura…'
-          : playing
-            ? 'Microfone ativo'
-            : phase === 'paused'
-              ? 'Captura pausada'
-              : 'Microfone pronto'
+          : reviewing
+            ? 'Execução finalizada · revisão'
+            : playing
+              ? 'Capturando'
+              : phase === 'paused' && showTake
+                ? 'Captura pausada'
+                : 'Microfone pronto'
   const micOutside =
-    micExtremes.length > 0 && (micExtremes[0] < minMidi || micExtremes[1] > maxMidi)
+    showExecution &&
+    micExtremes.length > 0 &&
+    (micExtremes[0] < minMidi || micExtremes[1] > maxMidi)
 
   function fitVoices() {
     const fitted = {
@@ -359,6 +420,54 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     const bounds = event.currentTarget.getBoundingClientRect()
     const x = event.clientX - bounds.left
     return { x, y: event.clientY - bounds.top }
+  }
+
+  function selectExecution() {
+    const ranges = take.passRanges()
+    if (ranges.length === 0) return
+    setSelection({
+      startSeconds: Math.min(...ranges.map((range) => range.startSeconds)),
+      endSeconds: Math.max(...ranges.map((range) => range.endSeconds)),
+      takeId,
+    })
+  }
+
+  function beginSelection(event: PointerEvent<HTMLCanvasElement>) {
+    if (!event.isPrimary || event.button !== 0) return
+    const point = plotPoint(event)
+    if (point.x < gutter || point.y < layout.top) return
+    skipClick.current = false
+    selectionDrag.current = {
+      pointerId: event.pointerId,
+      startX: point.x,
+      startSeconds: xToTime(point.x, layout),
+      moved: false,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function moveSelection(event: PointerEvent<HTMLCanvasElement>) {
+    const drag = selectionDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const point = plotPoint(event)
+    if (!drag.moved && Math.abs(point.x - drag.startX) < 4) return
+    drag.moved = true
+    setHoverTime(null)
+    const seconds = clamp(xToTime(point.x, layout), 0, duration)
+    setSelection({
+      startSeconds: Math.min(drag.startSeconds, seconds),
+      endSeconds: Math.max(drag.startSeconds, seconds),
+      takeId,
+    })
+  }
+
+  function finishSelection(event: PointerEvent<HTMLCanvasElement>) {
+    const drag = selectionDrag.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    selectionDrag.current = null
+    if (drag.moved) skipClick.current = true
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
   }
 
   function selectAdjacentNote(direction: number) {
@@ -441,18 +550,12 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
             {(microphoneActive || showTake) && (
               <>
                 <span className="studio-microphone-status" role="status">
-                  {microphoneActive ? micStatus : 'Captura encerrada'}
+                  {micStatus}
                 </span>
-                {microphone !== 'opening' && (
+                {microphone !== 'opening' && showExecution && (
                   <MicrophoneReading
                     reading={micReading?.pitch ?? null}
-                    fallback={
-                      microphone === 'muted'
-                        ? 'Microfone sem sinal'
-                        : microphoneActive
-                          ? 'Silêncio'
-                          : 'Sem pitch'
-                    }
+                    fallback={microphone === 'muted' ? 'Microfone sem sinal' : 'Sem pitch'}
                   />
                 )}
                 {micOutside && (
@@ -466,6 +569,32 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
                 )}
               </>
             )}
+          </div>
+          <div className="studio-layers" aria-label="Camadas visíveis no piano roll">
+            <button
+              className="studio-layer-toggle"
+              type="button"
+              aria-pressed={showReference}
+              onClick={() => setShowReference((value) => !value)}
+            >
+              <span
+                className="studio-layer-toggle__swatch studio-layer-toggle__swatch--reference"
+                aria-hidden="true"
+              />
+              Referência
+            </button>
+            <button
+              className="studio-layer-toggle"
+              type="button"
+              aria-pressed={showExecution}
+              onClick={() => setShowExecution((value) => !value)}
+            >
+              <span
+                className="studio-layer-toggle__swatch studio-layer-toggle__swatch--execution"
+                aria-hidden="true"
+              />
+              Execução
+            </button>
           </div>
           <div className="studio-zoom" aria-label="Zoom do piano roll">
             <label>
@@ -550,18 +679,30 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
             role="group"
             tabIndex={0}
             aria-label="Notas da referência. Use as setas para selecionar uma nota."
+            onPointerDown={beginSelection}
             onPointerMove={(event) => {
+              if (selectionDrag.current?.pointerId === event.pointerId) {
+                moveSelection(event)
+                return
+              }
               const point = plotPoint(event)
               if (!playing)
                 setHoverTime(
                   point.x >= gutter && point.y >= layout.top ? xToTime(point.x, layout) : null,
                 )
             }}
+            onPointerUp={finishSelection}
+            onPointerCancel={finishSelection}
+            onLostPointerCapture={finishSelection}
             onPointerLeave={() => setHoverTime(null)}
             onClick={(event) => {
+              if (skipClick.current) {
+                skipClick.current = false
+                return
+              }
               const point = plotPoint(event)
               if (point.x < gutter) return
-              const note = hitEditorNote(shapes, point.x, point.y)
+              const note = showReference ? hitEditorNote(shapes, point.x, point.y) : null
               if (note) editor.onSelect(note.id)
               else seekFromEditor(xToTime(point.x, layout))
             }}
@@ -703,7 +844,17 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
           </button>
         </div>
       </div>
-      {editor.inspector(guideReading, readTime, inspected !== null)}
+      <div className="studio-inspector-column">
+        {editor.inspector(guideReading, readTime, inspected !== null)}
+        <ExecutionReview
+          analysis={executionAnalysis}
+          selection={selectionWindow}
+          referenceAvailable={guideSamples.length > 0}
+          hasTake={showTake}
+          onClear={() => setSelection(null)}
+          onSelectExecution={selectExecution}
+        />
+      </div>
     </div>
   )
 }

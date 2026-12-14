@@ -315,6 +315,49 @@
   flex-wrap: wrap;
 }
 
+.studio-layers {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.studio-layer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 31px;
+  padding: 4px 9px;
+  border: 1px solid var(--studio-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--studio-muted);
+  font: inherit;
+  font-size: 0.73rem;
+  font-weight: 590;
+  cursor: pointer;
+}
+
+.studio-layer-toggle[aria-pressed='true'] {
+  color: var(--color-text);
+  background: #fffdf9;
+  border-color: #c7ac96;
+}
+
+.studio-layer-toggle:focus-visible {
+  outline-offset: 1px;
+}
+
+.studio-layer-toggle__swatch {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: #6f3325;
+}
+
+.studio-layer-toggle__swatch--execution {
+  background: #00766f;
+}
+
 .studio-zoom label {
   display: flex;
   align-items: center;

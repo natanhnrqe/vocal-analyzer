@@ -7,15 +7,15 @@ import {
   type PianoRollPitchSegment,
 } from '../library/pianoRollModel.ts'
 
-function eventTime(event: LiveEvent): number {
+export function eventTime(event: LiveEvent): number {
   return event.type === 'gap' ? event.startSeconds : event.frame.timeSeconds
 }
 
-function eventEnd(event: LiveEvent): number {
+export function eventEnd(event: LiveEvent): number {
   return event.type === 'gap' ? event.endSeconds : event.frame.timeSeconds
 }
 
-function sample(event: LiveEvent): PianoRollPitchSample {
+export function sample(event: LiveEvent): PianoRollPitchSample {
   if (event.type === 'gap') {
     return { timeSeconds: event.startSeconds, frequencyHz: null, confidence: 0 }
   }
@@ -39,6 +39,29 @@ function lowerBound(events: readonly LiveEvent[], seconds: number, includeEqual 
     else high = middle
   }
   return low
+}
+
+/** Fim estimado da passagem: última amostra mais o intervalo local entre amostras. */
+function passTailEnd(events: readonly LiveEvent[]): number {
+  const last = events.at(-1)!
+  if (last.type === 'gap') return last.endSeconds
+  const previous = events[events.length - 2]
+  const step =
+    previous && previous.type !== 'gap'
+      ? Math.max(0.005, Math.min(0.25, last.frame.timeSeconds - previous.frame.timeSeconds))
+      : 0.05
+  return last.frame.timeSeconds + step
+}
+
+export interface TakeRegion {
+  pass: number
+  events: LiveEvent[]
+}
+
+export interface TakePassRange {
+  pass: number
+  startSeconds: number
+  endSeconds: number
 }
 
 export function createSongTake() {
@@ -69,6 +92,28 @@ export function createSongTake() {
     },
     isEmpty: () => !voiced,
     version: () => version,
+    /** Eventos brutos que tocam a janela, separados por passagem. */
+    region(startSeconds: number, endSeconds: number): TakeRegion[] {
+      const result: TakeRegion[] = []
+      for (let passIndex = 0; passIndex < passes.length; passIndex++) {
+        const events = passes[passIndex]
+        if (eventTime(events[0]) > endSeconds || passTailEnd(events) < startSeconds) continue
+        const visible = events.slice(
+          Math.max(0, lowerBound(events, startSeconds) - 2),
+          lowerBound(events, endSeconds, true) + 1,
+        )
+        if (visible.length > 0) result.push({ pass: passIndex, events: visible })
+      }
+      return result
+    },
+    /** Intervalos de cada passagem, para navegação na revisão. */
+    passRanges(): TakePassRange[] {
+      return passes.map((events, pass) => ({
+        pass,
+        startSeconds: eventTime(events[0]),
+        endSeconds: passTailEnd(events),
+      }))
+    },
     segments(start: number, end: number): PianoRollPitchSegment[] {
       const result: PianoRollPitchSegment[] = []
       for (const events of passes) {

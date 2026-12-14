@@ -300,6 +300,51 @@ Critérios verificados nesta etapa:
       diferente, vibrato e pausas — procedimento em
       [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md).
 
+### Marco 2.9 — Revisão da execução cantada (implementado; validação manual pendente)
+
+- A execução cantada pode ser **finalizada** sem sair do editor: o microfone é desconectado,
+  a reprodução é interrompida, a posição é preservada e as amostras continuam em memória
+  enquanto a referência estiver aberta. A interface distingue preparação da captura, captura,
+  pausa, execução finalizada e revisão.
+- Depois de finalizar, é possível navegar, reproduzir a referência e selecionar trechos sem
+  capturar. **Nova execução** descarta a anterior antes de abrir o microfone; **Descartar
+  execução** limpa a captura; trocar de referência desmonta a sessão como no Marco 2.8.
+- A trajetória da execução e a referência têm **camadas independentes** de exibição. Grade,
+  eixos, playhead, zoom horizontal/vertical e navegação continuam compartilhados; ocultar
+  uma camada não altera os dados nem as métricas.
+- Arrastar sobre a grade seleciona um trecho. O painel mostra nota predominante, oitava, Hz
+  mediano, cents em relação à nota mais próxima, Hz mínimo/máximo, estabilidade (desvio-padrão
+  em cents), duração analisável, proporção de pitch válido e lacunas classificadas como
+  captura indisponível, baixa confiança ou ausência de pitch. Regiões sem dados suficientes
+  são explícitas e não recebem valores estimados.
+- Quando existe contorno de referência nos mesmos instantes, o painel mostra nota e frequência
+  de referência, frequência capturada, diferença bruta em cents e diferença de oitava. Cents
+  em relação à nota mais próxima e cents em relação à referência são rótulos distintos; não
+  há correção automática de oitava. Amostras só são emparelhadas dentro da tolerância
+  temporal, respeitando pausas, lacunas, buscas e passagens.
+- A análise usa o recorte bruto da captura (`take.region`) e não reconstrói a trajetória
+  inteira a cada seleção ou playhead. A decimação continua restrita ao desenho. Não há
+  alinhamento elástico/DTW: desalinhamentos permanecem visíveis e limitam a comparação.
+- Não há nota final, porcentagem de acerto, ranking, medalha, aprovado/reprovado nem
+  classificação automática de qualidade vocal. Áudio, execução e histórico continuam sem
+  persistência.
+
+Critérios verificados nesta etapa:
+
+- [x] Finalização explícita, liberação do microfone, preservação em memória e navegação.
+- [x] Descarte, nova execução isolada e descarte ao trocar de referência.
+- [x] Camadas independentes de referência e execução com eixos, playhead, zoom e navegação
+      compartilhados.
+- [x] Seleção de trechos com métricas objetivas, lacunas e indicação de dados insuficientes.
+- [x] Comparação temporal correspondente, Hz→cents, diferença de oitava e distinção entre as
+      duas referências de cents.
+- [x] Nenhuma pontuação, classificação automática ou persistência; decimação apenas visual.
+- [x] Testes de ciclo de vida, isolamento, correspondência temporal, oitava, lacunas,
+      passagens por seek, estabilidade e ausência de pontuação/persistência.
+- [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 10 cenários
+      descritos em [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#12-verificação-manual-do-marco-29).
+      Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |

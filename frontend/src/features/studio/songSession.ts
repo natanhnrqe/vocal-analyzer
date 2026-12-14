@@ -28,6 +28,10 @@ interface SessionState {
   latencyMs: number
   takeVersion: number
   draining: boolean
+  /** Execução encerrada e preservada em memória para revisão. */
+  reviewing: boolean
+  /** Identifica a execução atual; muda ao descartar ou iniciar outra. */
+  takeId: number
 }
 
 interface Run extends PlaybackInterval {
@@ -84,6 +88,8 @@ export function createSongSession(options: SessionOptions) {
     latencyMs: 0,
     takeVersion: 0,
     draining: false,
+    reviewing: false,
+    takeId: 0,
   }
 
   let context: AudioContext | null = null
@@ -288,6 +294,7 @@ export function createSongSession(options: SessionOptions) {
       draining: false,
       microphone: closeMicrophone ? 'off' : state.microphone,
       takeVersion: take.version(),
+      reviewing: closeMicrophone && !take.isEmpty() ? true : state.reviewing,
     })
   }
 
@@ -461,15 +468,33 @@ export function createSongSession(options: SessionOptions) {
       microphoneError: '',
       playbackError: '',
       takeVersion: take.version(),
+      reviewing: !take.isEmpty(),
     })
   }
 
-  function toggleMicrophone() {
-    if (capture) {
-      disconnectMicrophone()
-      publish({ microphone: 'off', microphoneError: '', takeVersion: take.version() })
-      return
-    }
+  function finishCapture() {
+    const position = currentPosition()
+    stopPlayback()
+    disconnectMicrophone()
+    scrub = null
+    publish({
+      position,
+      previewPosition: null,
+      phase: 'paused',
+      microphone: 'off',
+      microphoneError: '',
+      draining: false,
+      takeVersion: take.version(),
+      reviewing: !take.isEmpty(),
+    })
+  }
+
+  function discardTake() {
+    take.clear()
+    publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
+  }
+
+  function openMicrophone() {
     const id = ++captureId
     publish({ microphone: 'opening', microphoneError: '' })
     function fail(failure: unknown) {
@@ -529,6 +554,30 @@ export function createSongSession(options: SessionOptions) {
     }
   }
 
+  function toggleMicrophone() {
+    if (capture) {
+      disconnectMicrophone()
+      publish({ microphone: 'off', microphoneError: '', takeVersion: take.version() })
+      return
+    }
+    if (state.reviewing) {
+      take.clear()
+      publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
+    }
+    openMicrophone()
+  }
+
+  function startNewTake() {
+    take.clear()
+    publish({
+      reviewing: false,
+      microphoneError: '',
+      takeVersion: take.version(),
+      takeId: state.takeId + 1,
+    })
+    if (!capture) openMicrophone()
+  }
+
   return {
     take,
     getSnapshot: () => state,
@@ -548,6 +597,9 @@ export function createSongSession(options: SessionOptions) {
     finishScrub,
     stop,
     toggleMicrophone,
+    finishCapture,
+    discardTake,
+    startNewTake,
     setLatencyMs: (latencyMs: number) => publish({ latencyMs }),
     changeVolume(volume: number) {
       publish({ volume })
@@ -555,7 +607,7 @@ export function createSongSession(options: SessionOptions) {
     },
     clearTake() {
       take.clear()
-      publish({ takeVersion: take.version() })
+      publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
     },
     dispose() {
       stopPlayback()
