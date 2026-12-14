@@ -127,6 +127,23 @@ export function createSongTake() {
       }
       return result
     },
+    /** Cópia ordenada das passagens para salvamento explícito. */
+    snapshot(): LiveEvent[][] {
+      return passes.map((events) => [...events])
+    },
+    /** Substitui a captura em memória por uma execução persistida. */
+    load(next: readonly (readonly LiveEvent[])[]) {
+      passes.length = 0
+      pass = null
+      voiced = false
+      for (const events of next) {
+        if (events.length === 0) continue
+        const copy = [...events]
+        passes.push(copy)
+        if (!voiced && copy.some((event) => sample(event).frequencyHz !== null)) voiced = true
+      }
+      version++
+    },
     at(seconds: number, tolerance: number) {
       for (let i = passes.length - 1; i >= 0; i--) {
         const events = passes[i]

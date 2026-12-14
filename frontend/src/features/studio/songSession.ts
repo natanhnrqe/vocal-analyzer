@@ -1,4 +1,5 @@
 import type { openLiveCapture } from '../../audio/live/capture.ts'
+import type { LiveEvent } from '../../audio/live/protocol.ts'
 import { errorMessage } from '../../utils/errors.ts'
 import { clamp } from '../library/pianoRollModel.ts'
 import {
@@ -578,6 +579,26 @@ export function createSongSession(options: SessionOptions) {
     if (!capture) openMicrophone()
   }
 
+  /** Abre uma execução salva em modo de revisão, sem ativar o microfone. */
+  function loadTake(passes: readonly (readonly LiveEvent[])[]) {
+    stopPlayback()
+    disconnectMicrophone()
+    scrub = null
+    take.load(passes)
+    // Preserva a janela de seleção e a navegação; a identidade da captura só
+    // muda ao descartar ou iniciar uma nova execução.
+    publish({
+      previewPosition: null,
+      phase: 'paused',
+      microphone: 'off',
+      microphoneError: '',
+      playbackError: '',
+      draining: false,
+      takeVersion: take.version(),
+      reviewing: !take.isEmpty(),
+    })
+  }
+
   return {
     take,
     getSnapshot: () => state,
@@ -600,6 +621,7 @@ export function createSongSession(options: SessionOptions) {
     finishCapture,
     discardTake,
     startNewTake,
+    loadTake,
     setLatencyMs: (latencyMs: number) => publish({ latencyMs }),
     changeVolume(volume: number) {
       publish({ volume })

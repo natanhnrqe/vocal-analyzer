@@ -12,8 +12,10 @@ from app.api.router import router as api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.persistence.reference_repository import SqliteReferenceRepository
+from app.persistence.take_repository import SqliteTakeRepository
 from app.reference.storage import LocalReferenceAudioStorage
 from app.services.reference_library import ReferenceLibraryService
+from app.services.vocal_takes import VocalTakeService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -41,6 +43,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_duration_seconds=settings.reference_max_duration_seconds,
         comparison_max_duration_seconds=settings.reference_comparison_max_duration_seconds,
         demucs_python=settings.reference_demucs_python,
+    )
+    application.state.take_service = VocalTakeService(
+        repository=SqliteTakeRepository(settings.database_path)
     )
 
     application.add_middleware(

@@ -4,6 +4,7 @@ from fastapi import Request
 
 from app.core.config import Settings
 from app.services.reference_library import ReferenceLibraryService
+from app.services.vocal_takes import VocalTakeService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -19,3 +20,8 @@ def get_app_settings(request: Request) -> Settings:
 def get_reference_service(request: Request) -> ReferenceLibraryService:
     """Serviço da biblioteca construído pela fábrica da aplicação."""
     return request.app.state.reference_service
+
+
+def get_take_service(request: Request) -> VocalTakeService:
+    """Serviço das execuções construído pela fábrica da aplicação."""
+    return request.app.state.take_service

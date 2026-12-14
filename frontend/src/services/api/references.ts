@@ -8,6 +8,7 @@ import type {
   ReferenceTrackDetail,
   ReferenceTrackList,
 } from '../../types/reference'
+import type { VocalTakeCreate, VocalTakeDetail, VocalTakeList } from '../../types/take'
 import { getApiBaseUrl } from '../../utils/env.ts'
 import { apiRequest } from './client.ts'
 
@@ -15,6 +16,7 @@ const REFERENCES_PATH = '/references'
 const IMPORT_TIMEOUT_MS = 120_000
 const EXTRACTION_TIMEOUT_MS = 900_000
 const COMPARISON_TIMEOUT_MS = 180_000
+const TAKES_TIMEOUT_MS = 60_000
 
 export function listReferences(): Promise<ReferenceTrackList> {
   return apiRequest<ReferenceTrackList>(REFERENCES_PATH)
@@ -70,6 +72,38 @@ export async function deleteReference(id: string): Promise<void> {
 
 export function referenceAudioUrl(id: string): string {
   return `${getApiBaseUrl()}${REFERENCES_PATH}/${encodeURIComponent(id)}/audio`
+}
+
+function takesPath(referenceId: string, takeId?: string): string {
+  const base = `${REFERENCES_PATH}/${encodeURIComponent(referenceId)}/takes`
+  return takeId ? `${base}/${encodeURIComponent(takeId)}` : base
+}
+
+export function listReferenceTakes(referenceId: string): Promise<VocalTakeList> {
+  return apiRequest<VocalTakeList>(takesPath(referenceId), {}, TAKES_TIMEOUT_MS)
+}
+
+export function getReferenceTake(referenceId: string, takeId: string): Promise<VocalTakeDetail> {
+  return apiRequest<VocalTakeDetail>(takesPath(referenceId, takeId), {}, TAKES_TIMEOUT_MS)
+}
+
+export function createReferenceTake(
+  referenceId: string,
+  input: VocalTakeCreate,
+): Promise<VocalTakeDetail> {
+  return apiRequest<VocalTakeDetail>(
+    takesPath(referenceId),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+    TAKES_TIMEOUT_MS,
+  )
+}
+
+export async function deleteReferenceTake(referenceId: string, takeId: string): Promise<void> {
+  await apiRequest<void>(takesPath(referenceId, takeId), { method: 'DELETE' }, TAKES_TIMEOUT_MS)
 }
 
 export async function importReferenceMidi(id: string, midi: File): Promise<ReferenceTrackDetail> {

@@ -1,14 +1,16 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marcos 2.1 a 2.8 — concluídos. Marco 2.9 implementado; validação manual pendente.**
+> **Marcos 2.1 a 2.8 — concluídos. Marcos 2.9 e 2.10 implementados; validação manual
+> pendente.**
 > A biblioteca importa áudio e MIDI, extrai melodia, revisa notas, exibe um **piano roll com
 > playhead sincronizado ao áudio**, **compara uma execução do usuário com a referência** — com
 > alinhamento, classificação por nota, pontuação e mapa de três camadas —, permite **cantar
-> junto com a referência em tempo real** e **finalizar a execução para revisá-la no mesmo
-> editor**. A voz do microfone aparece como trajetória contínua na mesma grade, com readout de
-> nota, Hz, oitava, cents, confiança e silêncio; trechos selecionados recebem métricas
-> objetivas e comparação temporal com a referência. A captura é temporária: as execuções, o
-> áudio do microfone e o histórico não são persistidos.
+> junto com a referência em tempo real**, **finalizar a execução para revisá-la no mesmo
+> editor** e **salvar execuções no histórico para reabrir ou comparar duas tentativas**. A voz
+> do microfone aparece como trajetória contínua na mesma grade, com readout de nota, Hz,
+> oitava, cents, confiança e silêncio; trechos selecionados recebem métricas objetivas e
+> comparação temporal com a referência. O histórico preserva somente trajetória, passagens,
+> lacunas e metadados — **o áudio do microfone nunca é gravado**.
 
 ## 1. Objetivo e escopo
 
@@ -23,17 +25,18 @@ combina:
 A biblioteca entrega **importar, listar, consultar, editar metadados, consultar o estado,
 excluir, reproduzir o áudio em piano roll sincronizado, importar MIDI, extrair melodia,
 revisar/editar notas, comparar uma execução com pontuação e relatório, cantar junto com a
-referência em tempo real e revisar a execução cantada com métricas objetivas no mesmo editor**.
+referência em tempo real, revisar a execução cantada com métricas objetivas no mesmo editor e
+salvar/reabrir/comparar execuções vocais no histórico da referência**.
 
 ### Fora do escopo
 
 - Calibração automática da latência do dispositivo (o Marco 2.8 oferece compensação manual).
 - Separação de voz (Demucs) e remoção de vocais.
-- Persistência de execuções, histórico de tentativas e ranking.
-- Pontuação, nota final, medalha ou classificação automática de qualidade vocal na revisão
-  em tempo real do Marco 2.9.
+- Ranking, nota final, porcentagem de acerto ou classificação automática de qualidade vocal,
+  inclusive na comparação entre execuções salvas.
+- Persistir o áudio original do microfone; o histórico guarda apenas dados de análise.
+- Alinhamento elástico (DTW) entre execuções ou entre execução e referência.
 - Adicionar notas manualmente pela interface ou dividir uma nota em duas.
-- Alinhamento por onsets com DTW ou comparação polifônica de vozes simultâneas.
 - Autenticação, multiusuário e servidor remoto.
 
 ## 2. Arquitetura
@@ -43,28 +46,36 @@ armazenamento independentes, casos de uso no serviço e Pydantic apenas na borda
 
 ```mermaid
 flowchart LR
-    UI["React<br/>features/library"] -->|HTTP| API["FastAPI<br/>api/routes/references.py"]
-    API --> SCHEMA["schemas/reference.py<br/>schemas/comparison.py<br/>Pydantic"]
+    UI["React<br/>features/library + features/studio"] -->|HTTP| API["FastAPI<br/>api/routes/references.py<br/>api/routes/takes.py"]
+    API --> SCHEMA["schemas/reference.py<br/>schemas/comparison.py<br/>schemas/take.py<br/>Pydantic"]
     API --> SVC["services/reference_library.py"]
+    API --> TAKES["services/vocal_takes.py"]
     SVC --> DOMAIN["reference/models.py<br/>dataclasses puras"]
+    TAKES --> TDOMAIN["takes/models.py<br/>dataclasses puras"]
     SVC --> REPO["persistence/reference_repository.py"]
+    TAKES --> TREPO["persistence/take_repository.py"]
     SVC --> STORE["reference/storage.py"]
     SVC --> CMP["audio_engine/comparison.py<br/>alinhamento e pontuação"]
     REPO --> DB[("SQLite<br/>data/vocal_analyzer.sqlite3")]
+    TREPO --> DB
     STORE --> FS[("data/reference_audio/<id>/audio.<fmt>")]
 ```
 
 | Pacote | Responsabilidade | Depende de |
 | --- | --- | --- |
 | `app/reference/` | Modelos, erros e armazenamento de áudio. | `audio_engine`, stdlib |
-| `app/persistence/` | Conexão SQLite, migrações e repositório. | `reference`, stdlib |
+| `app/takes/` | Execuções vocais persistidas: validação, passagens, lacunas e resumo. | stdlib |
+| `app/persistence/` | Conexão SQLite, migrações e repositórios de referência e execuções. | `reference`, `takes`, stdlib |
 | `app/services/reference_library.py` | Casos de uso e consistência banco/arquivo. | domínio, persistência, storage, `audio_engine` |
+| `app/services/vocal_takes.py` | Salvar, listar, abrir e excluir execuções de uma referência. | domínio de takes, persistência |
 | `app/audio_engine/midi_import.py` | Leitura pura de MIDI (notas, BPM, tonalidade e compasso). | `mido` |
 | `app/audio_engine/pitch.py` e `segmentation.py` | Extração de F0 e segmentação usadas na melodia e na execução. | Librosa |
 | `app/audio_engine/comparison.py` | Alinhamento, pareamento, classificação e pontuação puros. | `notes`, `contracts` |
 | `app/schemas/reference.py` | Contratos HTTP da biblioteca (`from_domain`). | Pydantic |
 | `app/schemas/comparison.py` | Contratos HTTP da comparação (`from_domain`). | Pydantic |
+| `app/schemas/take.py` | Contratos HTTP do histórico de execuções (`from_domain`). | Pydantic |
 | `app/api/routes/references.py` | Endpoints, upload, streaming e tradução de erros. | FastAPI, serviço |
+| `app/api/routes/takes.py` | Endpoints do histórico de execuções. | FastAPI, serviço, domínio |
 
 Regras mantidas:
 
@@ -158,7 +169,34 @@ segmentação nem arredondar frequências para MIDI.
 `voiced_samples` e `is_empty` são derivadas. Um frame com `frequency_hz = None`
 permanece na série como lacuna explícita: nenhuma frequência é inventada.
 
-### 3.6 Enums
+### 3.6 Execuções vocais persistidas
+
+Arquivo: `backend/app/takes/models.py`. Uma execução pertence a **uma** referência e guarda
+apenas o necessário para reconstruir a análise no mesmo piano roll; o áudio do microfone não
+entra no domínio nem no banco.
+
+| Classe | Conteúdo |
+| --- | --- |
+| `TakeObservation` | `time_seconds`, `raw_hz?`, `smoothed_hz?`, `confidence`, `voiced`, `state`. |
+| `TakeGap` | `start_seconds` e `end_seconds`, com `end > start`. |
+| `TakePass` | Eventos em ordem temporal; uma passagem nunca é unida a outra. |
+| `VocalTake` | `reference_id`, `passes`, `name`, `created_at`, `id`, `schema_version`, `client_token?`. |
+| `VocalTakeSummary` | Metadados e contagens, sem a trajetória. |
+
+Regras:
+
+- `raw_hz` e `smoothed_hz` são preservados separadamente; nenhuma oitava é deslocada. O
+  desenho continua usando `raw_hz ?? smoothed_hz`, como a captura ao vivo.
+- `tracking` exige `voiced`, `raw_hz` e `smoothed_hz`; `quiet`/`uncertain` não podem inventar
+  `voiced` nem `smoothed_hz`. `raw_hz` pode existir em `uncertain`, como no detector.
+- `time_seconds` usa a linha do tempo da referência. Lacunas usam `[start, end)`.
+- Limites: nome de 120 caracteres, 64 passagens, 200 mil eventos e 3.600 s por timestamp.
+  `client_token` tem até 64 caracteres e torna reenvios idempotentes.
+- O nome vazio é substituído por `Execução AAAA-MM-DD HH:MM UTC`, calculado no servidor.
+- `duration_seconds` do resumo é o fim da última passagem; a duração da referência não é
+  duplicada.
+
+### 3.7 Enums
 
 | Enum | Valores |
 | --- | --- |
@@ -176,7 +214,8 @@ Usa o módulo `sqlite3` da biblioteca padrão, sem ORM e sem Alembic.
 - Conexões curtas por operação, com `sqlite3.Row`, `PRAGMA foreign_keys = ON` e
   `journal_mode = WAL`.
 - A tabela `schema_migrations(version, description, applied_at)` controla o que já foi
-  aplicado. Cada migração roda em transação e é registrada ao final.
+  aplicado. Cada migração roda em transação e é registrada ao final. A versão 3 adiciona o
+  histórico de execuções sem recriar nem alterar referências existentes.
 - O banco é criado no primeiro uso (`ensure_initialized`), não no import.
 - O caminho padrão é `backend/data/vocal_analyzer.sqlite3` (configurável).
 
@@ -189,6 +228,9 @@ erDiagram
     reference_note_sequences ||--o{ reference_notes : "1:N"
     reference_tracks ||--o| reference_pitch_trajectories : "1:1"
     reference_pitch_trajectories ||--o{ reference_pitch_samples : "1:N"
+    reference_tracks ||--o{ vocal_takes : "1:N"
+    vocal_takes ||--o{ vocal_take_passes : "1:N"
+    vocal_take_passes ||--o{ vocal_take_events : "1:N"
 
     reference_tracks {
         text id PK
@@ -245,19 +287,56 @@ erDiagram
         real frequency_hz
         real confidence
     }
+    vocal_takes {
+        text id PK
+        text reference_id FK
+        text name
+        int schema_version
+        text client_token
+        real duration_seconds
+        int pass_count
+        int sample_count
+        int voiced_sample_count
+        int gap_count
+        text created_at
+    }
+    vocal_take_passes {
+        text take_id PK,FK
+        int position PK
+    }
+    vocal_take_events {
+        text take_id PK,FK
+        int pass_position PK,FK
+        int position PK
+        text kind
+        real time_seconds
+        real start_seconds
+        real end_seconds
+        real raw_hz
+        real smoothed_hz
+        real confidence
+        int voiced
+        text state
+    }
 ```
 
 Integridade:
 
-- `ON DELETE CASCADE` em áudio, sequência, notas, trajetória e amostras. Excluir a
-  referência remove tudo.
+- `ON DELETE CASCADE` em áudio, sequência, notas, trajetória, amostras, execuções,
+  passagens e eventos. Excluir a referência remove tudo; excluir uma execução remove apenas
+  suas passagens e eventos.
 - `CHECK` reproduz as invariantes do domínio (tamanho/duração positivos, MIDI 0–127,
-  `end > start`, confiança 0–1, canais 1–2, Hz nulo ou positivo).
+  `end > start`, confiança 0–1, canais 1–2, Hz nulo ou positivo, estados de execução).
+- `UNIQUE(reference_id, client_token)` evita duplicação acidental por reenvio; tokens nulos
+  não colidem.
 - Índice `reference_notes(track_id, start_seconds)` para leitura ordenada.
 - Índice `reference_pitch_samples(track_id, time_seconds)` para a trajetória.
+- Índice `vocal_takes(reference_id, created_at DESC, id DESC)` para o histórico.
 - O repositório grava a sequência e as notas em uma única transação; `position`
   preserva a ordem. Na extração, notas e trajetória são substituídas na **mesma
   transação**; editar uma nota não apaga o contorno.
+- Uma execução é gravada inteira em uma transação: linha de metadados, passagens e eventos.
+  A listagem lê apenas `vocal_takes`; passagens e eventos só são carregados no detalhe.
 
 ### 4.3 Recuperação após reinício
 
@@ -322,6 +401,10 @@ Prefixo: `/references`. Os contratos Pydantic ficam em `app/schemas/reference.py
 | `DELETE` | `/references/{id}/notes/{note_id}` | Remove uma nota da sequência. |
 | `POST` | `/references/{id}/notes/review` | Marca a sequência como revisada e conclui o processamento. |
 | `POST` | `/references/{id}/compare` | Compara uma execução (multipart `audio`) com as notas esperadas. |
+| `GET` | `/references/{id}/takes` | Lista apenas os resumos das execuções salvas. |
+| `POST` | `/references/{id}/takes` | Salva uma execução finalizada (JSON, transacional). |
+| `GET` | `/references/{id}/takes/{take_id}` | Abre a execução com passagens, lacunas e confiança. |
+| `DELETE` | `/references/{id}/takes/{take_id}` | Exclui apenas a execução indicada (204). |
 | `GET` | `/references/{id}/audio` | Reproduz o áudio original com suporte a `Range`. |
 | `DELETE` | `/references/{id}` | Exclui a referência e o áudio associado (204). |
 
@@ -451,7 +534,61 @@ lados e devolve `ComparisonResult`, sem HTTP, Librosa ou banco.
    casadas. Os pesos e tolerâncias são fixos e devolvidos em `config`, então o resultado é
    **determinístico e reproduzível** para a mesma análise.
 
-### 6.7 Erros
+### 6.7 Execuções salvas
+
+O histórico é voluntário: nada é salvo automaticamente ao finalizar uma captura. O botão
+**Salvar execução** envia apenas os dados de análise (passagens, observações e lacunas) para
+`POST /references/{id}/takes`; o áudio do microfone nunca sai do navegador.
+
+```json
+{
+  "name": "Tentativa de 14/12",
+  "client_token": "9d0f...",
+  "schema_version": 1,
+  "passes": [
+    {
+      "events": [
+        {
+          "type": "observation",
+          "time_seconds": 12.34,
+          "raw_hz": 196.1,
+          "smoothed_hz": 196.3,
+          "confidence": 0.93,
+          "voiced": true,
+          "state": "tracking"
+        },
+        { "type": "gap", "start_seconds": 13.0, "end_seconds": 13.4 }
+      ]
+    }
+  ]
+}
+```
+
+Regras do salvamento:
+
+- A referência precisa existir; caso contrário a resposta é `404 reference_not_found`.
+- O servidor valida novamente estrutura, timestamps (finitos, `>= 0`, até 3.600 s),
+  frequências (positivas quando presentes) e coerência de `state`/`voiced`.
+  `tracking` exige `raw_hz` e `smoothed_hz`; `quiet` e `uncertain` não podem declarar
+  `voiced` nem `smoothed_hz`. Violações retornam `400 invalid_take` com mensagem explícita.
+- `name` é opcional; vazio vira `Execução AAAA-MM-DD HH:MM UTC`, calculado no servidor com
+  base em `created_at`.
+- `client_token` (até 64 caracteres) é opcional e idempotente: o mesmo token na mesma
+  referência devolve a execução já gravada em vez de criar uma duplicata. Tokens nulos não
+  colidem.
+- Limites: 64 passagens, 200 mil eventos e nome de 120 caracteres. Uma execução é gravada
+  inteira em **uma transação** (metadados, passagens e eventos); falha em qualquer etapa não
+  deixa resíduo.
+- `GET /references/{id}/takes` lê somente a tabela de metadados e devolve resumos ordenados
+  por `created_at DESC, id DESC`, sem carregar passagens ou amostras.
+- `GET /references/{id}/takes/{take_id}` devolve a execução completa, com os eventos na
+  ordem original. Os timestamps já estão na linha do tempo da referência; não há
+  reamostragem, decimação nem deslocamento de oitava.
+- `DELETE /references/{id}/takes/{take_id}` remove apenas a execução indicada (204).
+  A referência e as demais execuções permanecem; excluir a referência remove o histórico
+  por cascata.
+
+### 6.8 Erros
 
 O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 
@@ -470,11 +607,13 @@ O envelope de erro existente é preservado: `{"error": {"code", "message"}}`.
 | Nenhuma nota de referência no trecho executado | 422 | `comparison_no_reference_notes_in_range` |
 | Falha interna na comparação | 500 | `reference_comparison_failed` |
 | Falha de escrita/remoção do arquivo | 500 | `reference_storage_error` |
+| Execução inexistente no histórico | 404 | `take_not_found` |
+| Execução inválida (estrutura, timestamp, frequência, limites) | 400 | `invalid_take` |
 | Corpo/formato inválido | 422 | `validation_error` |
 
 Erros de domínio são traduzidos na rota; o domínio não conhece HTTP.
 
-### 6.8 Configuração
+### 6.9 Configuração
 
 | Variável | Padrão | Efeito |
 | --- | --- | --- |
@@ -507,9 +646,15 @@ frontend/src/
 │   ├── referenceFormat.ts     # funções puras (formatação/validação)
 │   └── LibraryPage.css        # identidade visual reaproveitada
 ├── features/studio/
-│   ├── SongStudio.tsx         # editor da referência, transporte e “Cantar junto”
-│   ├── StudioRoll.tsx         # piano roll, zoom, playhead, seleção e curva do microfone
+│   ├── SongStudio.tsx         # editor da referência, transporte, “Cantar junto” e histórico
+│   ├── StudioRoll.tsx         # piano roll, zoom, playhead, seleção e camadas de execuções
 │   ├── ExecutionReview.tsx    # métricas objetivas do trecho selecionado e comparação
+│   ├── TakeHistory.tsx        # salvar, listar, abrir, excluir e selecionar execuções
+│   ├── TakeComparison.tsx     # painel das duas execuções na região comum
+│   ├── takeFormat.ts          # resumo, ordenação e seleção de até duas execuções
+│   ├── takeTransfer.ts        # snapshot ao vivo ↔ contrato persistido, sem decimar
+│   ├── takeComparisonModel.ts # cores, lacunas, região comum e métricas por execução
+│   ├── useTakeHistory.ts      # estados remotos de listagem/salvamento/abertura/exclusão
 │   ├── executionAnalysis.ts   # recorte, lacunas, Hz/cents/estabilidade e pareamento temporal
 │   ├── songSession.ts         # reprodução, captura, finalização, latência, seek e pausa
 │   ├── songTake.ts            # passagens temporárias da voz e leitura por janela
@@ -517,9 +662,10 @@ frontend/src/
 │   ├── studioRollCanvas.ts    # desenho da grade, blocos, trajetórias e destaques
 │   └── useSongSession.ts      # ciclo de vida da sessão
 ├── audio/live/                # worklet PCM, Worker YIN e pitch tracker existentes
-├── services/api/references.ts # cliente HTTP tipado (inclui /compare)
+├── services/api/references.ts # cliente HTTP tipado (inclui /compare e /takes)
 ├── types/reference.ts         # espelho dos contratos Pydantic da biblioteca
 ├── types/comparison.ts        # espelho dos contratos Pydantic da comparação
+├── types/take.ts              # espelho dos contratos Pydantic das execuções
 └── utils/errors.ts            # mensagem exibível de falhas
 ```
 
@@ -552,6 +698,22 @@ Funcionalidades:
   referência, frequência capturada, diferença bruta em cents e diferença de oitava. Regiões
   sem pitch confiável não recebem valores inventados. Não há pontuação, nota final, ranking
   nem classificação automática.
+- **Salvar no histórico**: depois de finalizar, **Salvar execução** pede apenas um nome
+  opcional (sem formulário longo) e grava a trajetória, as passagens, as lacunas e a
+  confiança. O salvamento é explícito e idempotente por token; a captura em andamento nunca é
+  enviada sozinha. Uma nova captura não sobrescreve execuções salvas.
+- **Histórico discreto**: o painel lateral lista nome, data/hora, duração e resumo (passagens,
+  amostras com pitch e lacunas). **Abrir** busca o detalhe sob demanda e reconstrói a curva no
+  mesmo piano roll, em revisão e sem ligar o microfone; zoom, navegação, playhead, seleção e
+  comparação temporal continuam funcionando. **Excluir** pede confirmação e remove só aquela
+  execução. A lista cobre carregando, vazio, falha ao carregar, salvando, salvo, falha ao
+  salvar, abrindo e falha ao abrir.
+- **Comparar duas execuções**: marcar até duas entradas carrega os dois detalhes e desenha
+  ambas na mesma grade da referência, com cores distintas e alternância de visibilidade.
+  Frequências e oitavas são reais; lacunas aparecem sem ligar os trechos. O painel mostra as
+  métricas de cada execução apenas na região temporal comum e avisa quando a correspondência
+  não é confiável. Não há ranking, vencedor, nota final, porcentagem de acerto, veredito,
+  classificação de qualidade nem DTW.
 - **Importar MIDI** pelo seletor de arquivo; a sequência anterior é substituída.
 - **Extrair melodia** do áudio com confirmação explícita, avisando que a análise pode
   demorar e substitui as notas atuais.
@@ -594,6 +756,7 @@ comparação usa timeout de 180 s. A URL do player usa a mesma base configurada
 | `tests/test_midi_import.py` | Leitura de MIDI, andamento, notas simultâneas/repetidas, percussão, notas sem fim e limites. |
 | `tests/test_comparison.py` | Vereditos (correta, aguda, grave, oitava, nota errada, faltante, extra), alinhamento global, escores de tempo/duração, validações. |
 | `tests/test_reference_compare_api.py` | Comparação HTTP de execução correspondente, áudio vazio, silêncio, referência sem notas, voz sem notas, `start_seconds` e trajetória `user_pitch_trajectory` alinhada. |
+| `tests/test_vocal_takes.py` | Salvar, listar, abrir e excluir execuções; validação de estrutura/timestamps/frequências; lacunas; nome padrão; idempotência por token; cascata; migração de banco existente; referência/execução inexistente. |
 
 A fixture `client` usa `tmp_path` para banco e áudio, sem tocar `backend/data`.
 
@@ -621,6 +784,12 @@ microfone, preservação e navegação, descarte, nova execução sem contamina�
 referência e ausência de persistência) e por `tests/executionAnalysis.test.mjs` (frequências
 correspondentes, Hz→cents, diferença de oitava, regiões sem pitch, pausas/lacunas, passagens
 por seek, Hz mínimo/máximo, estabilidade, recorte por janela e ausência de pontuação).
+
+O histórico do Marco 2.10 é coberto por `tests/takeHistory.test.mjs` (conversão ao contrato
+persistido sem decimar, reconstrução com timestamps/confiança/lacunas, lacunas sem conexão,
+resumo sem carregar amostras, seleção de duas execuções, cliente HTTP, comparação na mesma
+janela temporal sem correção de oitava, região comum ausente e abertura em revisão sem
+microfone).
 
 ### Comandos
 
@@ -654,7 +823,8 @@ pnpm build
 - O contorno da referência é persistido em tabela própria; ele **não** é reenviado a cada
   edição de nota.
 - A trajetória da execução é devolvida **apenas na resposta da comparação** e não é
-  persistida. Recarregar a página perde o relatório, a curva e os vereditos.
+  persistida. Recarregar a página perde o relatório, a curva e os vereditos. O histórico do
+  Marco 2.10 é um caminho separado e explícito: só grava o que o usuário mandar salvar.
 - A trajetória da execução é projetada na linha do tempo da referência pelo deslocamento
   global. Se o alinhamento errar, a curva inteira fica deslocada junto com as notas.
 - O MIDI importado não é alinhado ao áudio; a interface não valida se as durações
@@ -664,9 +834,23 @@ pnpm build
 - **Cantar junto** e a **revisão** mostram métricas objetivas, mas não emitem nota final,
   pontuação, ranking, medalha, aprovado/reprovado nem classificação automática de qualidade
   vocal.
-- A voz do microfone, as métricas e o histórico da sessão não são persistidos; recarregar a
-  página, usar **Descartar execução** ou trocar de referência descarta a curva. Os Marcos 2.8
-  e 2.9 não gravam áudio.
+- A voz do microfone, as métricas e o histórico da sessão **em andamento** não são
+  persistidos automaticamente; recarregar a página, usar **Descartar execução** ou trocar de
+  referência descarta a curva. Só o salvamento explícito grava uma execução. Nem o Marco 2.8,
+  nem o 2.9, nem o histórico do 2.10 gravam o áudio do microfone.
+- O histórico guarda apenas dados de análise. Os limites são 64 passagens, 200 mil eventos e
+  timestamps de até 3.600 s; execuções maiores são rejeitadas com `invalid_take` em vez de
+  serem truncadas ou decimadas. Não há compactação, expiração nem política de retenção: as
+  execuções ficam no SQLite até serem excluídas.
+- Abrir uma execução carrega o detalhe completo sob demanda. Uma execução no limite de 200 mil
+  eventos pode demorar e ocupar memória proporcional ao tamanho; a decimação continua restrita
+  ao desenho. Não há paginação de eventos nem carregamento progressivo.
+- A comparação entre execuções usa **apenas a região temporal comum** e o pareamento estrito
+  da linha do tempo. Se as passagens não se sobrepõem, não há região comum e nenhuma métrica é
+  inventada. Não há alinhamento elástico/DTW, deslocamento global entre execuções, ranking,
+  vencedor, nota final, porcentagem de acerto, veredito ou classificação de qualidade.
+- A exclusão de uma execução é definitiva e não tem desfazer; a referência e as outras
+  execuções não são afetadas.
 - A comparação do Marco 2.9 é **temporal**: casa amostras da execução e da referência na mesma
   linha do tempo dentro de uma tolerância fixa. Não há alinhamento elástico/DTW nem correção
   de atraso por trecho; se o cantor acelerar, atrasar ou pular compassos, o trecho fica
@@ -706,15 +890,15 @@ pnpm build
 
 ## 10. Próximos passos (Marco 3.0+)
 
-1. **Validação manual do Marco 2.9** com microfone e fones reais e correções de usabilidade
-   encontradas nessa validação.
+1. **Validação manual dos Marcos 2.9 e 2.10** com microfone e fones reais e correções de
+   usabilidade encontradas nessa validação.
 2. **Calibração automática de latência** por retorno de áudio controlado, reduzindo o ajuste
    manual disponível nos Marcos 2.8/2.9.
 3. **Alinhamento elástico** (onsets + DTW) no lugar do deslocamento global, tolerando
-   mudanças de andamento do cantor. A revisão do Marco 2.9 continua usando pareamento
-   temporal estrito e não faz esse alinhamento.
-4. **Persistência das execuções** com histórico, evolução das métricas e comparação entre
-   tentativas — exige novas tabelas e uma decisão de retenção de áudio.
+   mudanças de andamento do cantor. A revisão e a comparação entre execuções continuam usando
+   pareamento temporal estrito e não fazem esse alinhamento.
+4. **Retenção e organização do histórico** (renomear, exportar, limite de armazenamento e
+   eventual compactação), sem introduzir ranking ou nota de qualidade.
 5. **Catálogo e seleção de tonalidade** para organizar as referências por prática.
 6. **Edição avançada de notas** (adicionar e dividir) e fluxo assíncrono de extração com
    progresso/cancelamento.
@@ -810,3 +994,44 @@ audível e **Ajustes do microfone** disponíveis.
 10. **Troca de referência e memória**: troque de referência e volte; confirme que a execução
     anterior não reaparece, que nenhum áudio foi gravado em disco e que recarregar a página
     perde a captura. Confirme também que não há nota final, pontuação, ranking ou medalha.
+
+## 13. Verificação manual do Marco 2.10
+
+> **Não executada neste ambiente.** Assim como o Marco 2.9, esta verificação exige microfone
+> e fones físicos e o arquivo local `test/Radiohead - Creep (Vocals Only).wav`. O Marco 2.10
+> permanece **implementado, mas não declarado concluído** até a execução deste roteiro.
+
+Pré-requisitos: backend e frontend em execução, referência importada de
+`test/Radiohead - Creep (Vocals Only).wav`, microfone e fones conectados e a referência aberta
+na Biblioteca.
+
+1. **Captura**: use **Cantar junto**, reproduza um trecho curto e confirme a trajetória, o
+   playhead e o readout antes de finalizar.
+2. **Finalização**: clique em **Finalizar execução**, confirme que o microfone é liberado e que
+   **Salvar execução** aparece apenas com uma captura finalizada.
+3. **Salvar sem nome**: deixe o nome vazio e salve; confirme o nome padrão
+   `Execução AAAA-MM-DD HH:MM UTC`, o estado “salvo” e a entrada no topo do histórico.
+4. **Salvar com nome**: cante outra passagem, salve com um nome curto e confirme que as duas
+   entradas coexistem, com data/hora, duração e resumo corretos.
+5. **Recarregar**: recarregue a página e reabra a referência; confirme que o histórico continua
+   listado, que a lista mostra só resumos e que nenhuma captura viva é restaurada sozinha.
+6. **Abrir**: clique em **Abrir** em uma execução e confirme que a curva, as passagens, as
+   lacunas e a confiança voltam ao piano roll, em revisão e **sem ativar o microfone**.
+7. **Navegação**: reproduza a referência, arraste a régua, use zoom horizontal/vertical e
+   selecione um trecho; confirme que playhead, zoom, navegação e seleção continuam
+   compartilhados e que a execução aberta não é alterada.
+8. **Nova captura**: use **Nova execução**, cante e finalize sem salvar; confirme que a captura
+   nova não sobrescreve a execução aberta nem cria entrada automática no histórico.
+9. **Excluir**: exclua uma execução com confirmação e confirme que só ela desaparece; a
+   referência e a outra execução continuam abrindo normalmente. Repita com a execução aberta e
+   confirme que o piano roll é limpo sem apagar a referência.
+10. **Comparar**: marque duas execuções e clique em **Comparar**; confirme as duas trajetórias
+    na mesma grade da referência, com cores distintas, eixos, oitavas e frequências reais.
+11. **Visibilidade e lacunas**: oculte e reexiba cada trajetória; confirme que ocultar uma não
+    apaga a outra e que lacunas aparecem sem linhas ligando os dois lados.
+12. **Métricas comparativas**: confira as métricas de cada execução apenas na região temporal
+    comum, sem ranking, vencedor, nota final, porcentagem de acerto, veredito ou classificação.
+    Se as passagens não se sobrepuserem, confirme o aviso de ausência de região comum.
+13. **Falhas e limites**: pare o backend e confirme os estados de falha ao carregar, salvar,
+    abrir, excluir e comparar, com nova tentativa disponível. Confirme que o áudio do microfone
+    não aparece em `backend/data` e que nenhum arquivo de teste foi versionado.

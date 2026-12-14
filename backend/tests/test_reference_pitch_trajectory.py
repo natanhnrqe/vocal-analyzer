@@ -309,8 +309,9 @@ def test_migration_upgrades_a_version_one_database(tmp_path: Path) -> None:
     finally:
         connection.close()
 
-    assert versions == {1, 2}
+    assert versions == {migration.version for migration in MIGRATIONS}
     assert {"reference_pitch_trajectories", "reference_pitch_samples"} <= tables
+    assert {"vocal_takes", "vocal_take_passes", "vocal_take_events"} <= tables
 
 
 def test_schema_rejects_invalid_sample_values() -> None:

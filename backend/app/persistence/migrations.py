@@ -106,6 +106,78 @@ MIGRATIONS: tuple[Migration, ...] = (
             ON reference_pitch_samples(track_id, time_seconds);
         """,
     ),
+    Migration(
+        version=3,
+        description="execuções vocais persistidas da biblioteca",
+        sql="""
+        CREATE TABLE vocal_takes (
+            id TEXT PRIMARY KEY,
+            reference_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            schema_version INTEGER NOT NULL CHECK (schema_version >= 1),
+            client_token TEXT,
+            duration_seconds REAL NOT NULL CHECK (duration_seconds >= 0),
+            pass_count INTEGER NOT NULL CHECK (pass_count >= 1),
+            sample_count INTEGER NOT NULL CHECK (sample_count >= 0),
+            voiced_sample_count INTEGER NOT NULL CHECK (voiced_sample_count >= 0),
+            gap_count INTEGER NOT NULL CHECK (gap_count >= 0),
+            created_at TEXT NOT NULL,
+            UNIQUE (reference_id, client_token),
+            FOREIGN KEY (reference_id) REFERENCES reference_tracks(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX vocal_takes_reference_created
+            ON vocal_takes(reference_id, created_at DESC, id DESC);
+
+        CREATE TABLE vocal_take_passes (
+            take_id TEXT NOT NULL,
+            position INTEGER NOT NULL CHECK (position >= 0),
+            PRIMARY KEY (take_id, position),
+            FOREIGN KEY (take_id) REFERENCES vocal_takes(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE vocal_take_events (
+            take_id TEXT NOT NULL,
+            pass_position INTEGER NOT NULL CHECK (pass_position >= 0),
+            position INTEGER NOT NULL CHECK (position >= 0),
+            kind TEXT NOT NULL CHECK (kind IN ('observation', 'gap')),
+            time_seconds REAL CHECK (time_seconds IS NULL OR time_seconds >= 0),
+            start_seconds REAL CHECK (start_seconds IS NULL OR start_seconds >= 0),
+            end_seconds REAL,
+            raw_hz REAL CHECK (raw_hz IS NULL OR raw_hz > 0),
+            smoothed_hz REAL CHECK (smoothed_hz IS NULL OR smoothed_hz > 0),
+            confidence REAL CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 1),
+            voiced INTEGER CHECK (voiced IS NULL OR voiced IN (0, 1)),
+            state TEXT CHECK (state IS NULL OR state IN ('tracking', 'quiet', 'uncertain')),
+            PRIMARY KEY (take_id, pass_position, position),
+            CHECK (
+                (kind = 'observation'
+                    AND time_seconds IS NOT NULL
+                    AND start_seconds IS NULL
+                    AND end_seconds IS NULL
+                    AND confidence IS NOT NULL
+                    AND voiced IS NOT NULL
+                    AND state IS NOT NULL)
+                OR
+                (kind = 'gap'
+                    AND start_seconds IS NOT NULL
+                    AND end_seconds IS NOT NULL
+                    AND end_seconds > start_seconds
+                    AND time_seconds IS NULL
+                    AND raw_hz IS NULL
+                    AND smoothed_hz IS NULL
+                    AND confidence IS NULL
+                    AND voiced IS NULL
+                    AND state IS NULL)
+            ),
+            FOREIGN KEY (take_id, pass_position)
+                REFERENCES vocal_take_passes(take_id, position) ON DELETE CASCADE
+        );
+
+        CREATE INDEX vocal_take_events_pass_time
+            ON vocal_take_events(take_id, pass_position, position);
+        """,
+    ),
 )
 
 

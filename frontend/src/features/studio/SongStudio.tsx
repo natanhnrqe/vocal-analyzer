@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   extractReferenceNotes,
   extractReferencePitchTrajectory,
@@ -20,10 +20,20 @@ import { firstPhraseTime } from '../library/referenceBlobs'
 import { ReferenceVocalForm } from './ReferenceVocalForm'
 import { StudioIcon } from './StudioIcon'
 import { StudioRoll } from './StudioRoll'
+import { TakeHistory } from './TakeHistory'
+import { buildComparisonTakes, type ComparisonTake } from './takeComparisonModel'
 import { formatStudioTime } from './studioRollCanvas'
+import { livePassesToTake, takePassesToLive } from './takeTransfer'
 import { useSongSession } from './useSongSession'
+import { useTakeHistory } from './useTakeHistory'
 
 const NO_SAMPLES: PianoRollPitchSample[] = []
+
+/** Token de idempotência para reenvios do mesmo salvamento. */
+function createClientToken() {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  return `take-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
 
 interface SongStudioProps {
   detail: ReferenceTrackDetail
@@ -246,6 +256,11 @@ function SongSession({
     detail.duration_seconds,
     initialPosition,
   )
+  const history = useTakeHistory(detail.id)
+  const [loadedTakeId, setLoadedTakeId] = useState<string | null>(null)
+  const [savedTakeVersion, setSavedTakeVersion] = useState<number | null>(null)
+  const [comparison, setComparison] = useState<ComparisonTake[] | null>(null)
+  const clientToken = useRef<string | null>(null)
   const [settings, setSettings] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = detail.note_sequence?.notes.find((note) => note.id === selectedId) ?? null
@@ -257,6 +272,8 @@ function SongSession({
   const reviewing = session.reviewing
   const pausedTake = capturedPitch && !capturing && !reviewing
   const canOpenSettings = (!opening && capturing) || capturedPitch
+  const alreadySaved = savedTakeVersion !== null && savedTakeVersion === session.takeVersion
+  const canSave = capturedPitch && !capturing && !session.draining && !alreadySaved
   const singLabel = opening
     ? 'Cancelar ativação'
     : capturing
@@ -267,12 +284,78 @@ function SongSession({
           ? 'Retomar captura'
           : 'Cantar junto'
 
+  useEffect(() => {
+    clientToken.current = null
+  }, [session.takeVersion])
+
   function toggleCapture() {
     setSettings(false)
     if (opening) session.toggleMicrophone()
     else if (capturing) session.finishCapture()
-    else if (reviewing) session.startNewTake()
+    else if (reviewing) startNewTake()
     else session.toggleMicrophone()
+  }
+
+  function discardTake() {
+    setLoadedTakeId(null)
+    setSavedTakeVersion(null)
+    history.resetSaveStatus()
+    session.discardTake()
+  }
+
+  function startNewTake() {
+    setLoadedTakeId(null)
+    setSavedTakeVersion(null)
+    history.resetSaveStatus()
+    session.startNewTake()
+  }
+
+  async function saveTake(name: string) {
+    if (!canSave || history.saving) return false
+    const version = session.takeVersion
+    const token = clientToken.current ?? createClientToken()
+    clientToken.current = token
+    const detail = await history.save({
+      name,
+      passes: livePassesToTake(session.take.snapshot()),
+      clientToken: token,
+    })
+    if (!detail) return false
+    setSavedTakeVersion(version)
+    setLoadedTakeId(null)
+    return true
+  }
+
+  async function openTake(takeId: string) {
+    const detail = await history.open(takeId)
+    if (!detail) return
+    session.loadTake(takePassesToLive(detail))
+    setLoadedTakeId(detail.id)
+    setSavedTakeVersion(session.take.version())
+    setComparison(null)
+    history.resetSaveStatus()
+  }
+
+  async function deleteTake(takeId: string) {
+    const wasLoaded = loadedTakeId === takeId
+    const wasSaved = history.savedId === takeId
+    const removed = await history.remove(takeId)
+    if (!removed) return
+    if (wasLoaded) {
+      session.clearTake()
+      setLoadedTakeId(null)
+      setSavedTakeVersion(null)
+      history.resetSaveStatus()
+    } else if (wasSaved) {
+      setSavedTakeVersion(null)
+    }
+    if (comparison?.some((item) => item.id === takeId)) setComparison(null)
+  }
+
+  async function compareTakes(pair: readonly [string, string]) {
+    const details = await history.compare(pair)
+    if (!details) return
+    setComparison(buildComparisonTakes(details))
   }
 
   return (
@@ -332,7 +415,7 @@ function SongSession({
               type="button"
               title="Descartar execução"
               aria-label="Descartar execução"
-              onClick={session.discardTake}
+              onClick={discardTake}
             >
               <StudioIcon name="trash" size={16} />
             </button>
@@ -384,7 +467,7 @@ function SongSession({
           <button
             className="studio-action"
             type="button"
-            onClick={session.discardTake}
+            onClick={discardTake}
             disabled={playing || loading || session.draining || session.take.isEmpty()}
           >
             <StudioIcon name="reset" size={16} /> Descartar execução
@@ -412,6 +495,33 @@ function SongSession({
         session={session}
         guideNotes={guideNotes}
         guideSamples={guideSamples}
+        comparison={comparison ?? []}
+        onEndComparison={() => setComparison(null)}
+        aside={
+          <TakeHistory
+            takes={history.takes}
+            listState={history.listState}
+            listError={history.listError}
+            onReload={history.reload}
+            canSave={canSave}
+            saving={history.saving}
+            saved={!canSave && history.savedId !== null}
+            saveError={history.saveError}
+            onSave={saveTake}
+            loadedTakeId={loadedTakeId}
+            openingId={history.openingId}
+            openError={history.openError}
+            onOpen={(takeId) => void openTake(takeId)}
+            deletingId={history.deletingId}
+            deleteError={history.deleteError}
+            onDelete={(takeId) => void deleteTake(takeId)}
+            comparing={history.comparing}
+            comparisonError={history.comparisonError}
+            comparisonActive={comparison !== null}
+            onCompare={(pair) => void compareTakes(pair)}
+            onClearComparison={() => setComparison(null)}
+          />
+        }
         editor={{
           selectedId: selected?.id ?? null,
           onSelect: setSelectedId,

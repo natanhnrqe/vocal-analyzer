@@ -41,6 +41,13 @@ import {
 import { StudioIcon } from './StudioIcon'
 import { analyzeExecutionRegion } from './executionAnalysis'
 import { ExecutionReview, type ExecutionSelection } from './ExecutionReview'
+import { TakeComparison } from './TakeComparison'
+import {
+  analyzeComparison,
+  comparisonGaps,
+  comparisonRegion,
+  type ComparisonTake,
+} from './takeComparisonModel'
 import {
   contextFor,
   drawStudioOverview,
@@ -67,6 +74,9 @@ interface StudioRollProps {
   guideNotes: readonly PianoRollNote[]
   guideSamples: readonly PianoRollPitchSample[]
   session: ReturnType<typeof useSongSession>
+  comparison?: readonly ComparisonTake[]
+  onEndComparison?: () => void
+  aside?: ReactNode
   editor: {
     selectedId: string | null
     onSelect: (id: string | null) => void
@@ -162,7 +172,15 @@ function MicrophoneReading({
   )
 }
 
-export function StudioRoll({ guideNotes, guideSamples, session, editor }: StudioRollProps) {
+export function StudioRoll({
+  guideNotes,
+  guideSamples,
+  session,
+  comparison = [],
+  onEndComparison,
+  aside,
+  editor,
+}: StudioRollProps) {
   const { ref: canvasRef, width, height } = useMeasuredCanvas()
   const { ref: overviewRef, width: overviewWidth, height: overviewHeight } = useMeasuredCanvas()
   const overviewDrag = useRef<number | null>(null)
@@ -198,6 +216,15 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
   const [heldWindow, setHeldWindow] = useState<number | null>(null)
   const [showReference, setShowReference] = useState(true)
   const [showExecution, setShowExecution] = useState(true)
+  const comparisonKey = comparison.map((item) => item.id).join('|')
+  const [comparisonVisibility, setComparisonVisibility] = useState<{
+    key: string
+    hidden: Record<string, boolean>
+  }>(() => ({ key: comparisonKey, hidden: {} }))
+  const hiddenComparison = useMemo(
+    () => (comparisonVisibility.key === comparisonKey ? comparisonVisibility.hidden : {}),
+    [comparisonVisibility, comparisonKey],
+  )
   const [selection, setSelection] = useState<(ExecutionSelection & { takeId: number }) | null>(null)
   const selectionDrag = useRef<{
     pointerId: number
@@ -252,6 +279,40 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     [take, takeVersion, selectionWindow, showTake, guideSamples],
   )
   const micExtremes = useMemo(() => pitchExtremes(micSegments), [micSegments])
+  const sharedComparisonRegion = useMemo(() => comparisonRegion(comparison), [comparison])
+  // A comparação só existe nos instantes em que as duas execuções têm captura.
+  // Uma seleção manual pode estreitar ainda mais essa janela, mas nunca incluir
+  // trechos sem correspondência temporal.
+  const comparisonWindow = useMemo(() => {
+    if (!sharedComparisonRegion) return null
+    if (!selectionWindow) return sharedComparisonRegion
+    const startSeconds = Math.max(selectionWindow.startSeconds, sharedComparisonRegion.startSeconds)
+    const endSeconds = Math.min(selectionWindow.endSeconds, sharedComparisonRegion.endSeconds)
+    return endSeconds > startSeconds ? { startSeconds, endSeconds } : null
+  }, [selectionWindow, sharedComparisonRegion])
+  const comparisonAnalyses = useMemo(
+    () =>
+      comparisonWindow
+        ? analyzeComparison(
+            comparison,
+            comparisonWindow.startSeconds,
+            comparisonWindow.endSeconds,
+            guideSamples,
+          )
+        : [],
+    [comparison, comparisonWindow, guideSamples],
+  )
+  const comparisonLayers = useMemo(
+    () =>
+      comparison
+        .filter((item) => !hiddenComparison[item.id])
+        .map((item) => ({
+          color: item.color,
+          segments: item.take.segments(start, end),
+          gaps: comparisonGaps(item, start, end),
+        })),
+    [comparison, hiddenComparison, start, end],
+  )
   const localGuideNotes = useMemo(
     () => visibleNotes(guideNotes, start, end),
     [guideNotes, start, end],
@@ -312,6 +373,7 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
         { reference: showReference, execution: showExecution },
         selectionWindow,
         executionAnalysis?.gaps ?? [],
+        comparisonLayers,
       )
   }, [
     canvasRef,
@@ -326,6 +388,7 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
     showExecution,
     selectionWindow,
     executionAnalysis,
+    comparisonLayers,
   ])
 
   useEffect(() => {
@@ -595,6 +658,34 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
               />
               Execução
             </button>
+            {comparison.map((item, index) => {
+              const visible = !hiddenComparison[item.id]
+              return (
+                <button
+                  key={item.id}
+                  className="studio-layer-toggle"
+                  type="button"
+                  title={item.name}
+                  aria-pressed={visible}
+                  onClick={() =>
+                    setComparisonVisibility((current) => {
+                      const hidden = current.key === comparisonKey ? current.hidden : {}
+                      return {
+                        key: comparisonKey,
+                        hidden: { ...hidden, [item.id]: visible },
+                      }
+                    })
+                  }
+                >
+                  <span
+                    className="studio-layer-toggle__swatch"
+                    style={{ background: item.color }}
+                    aria-hidden="true"
+                  />
+                  {`Execução ${String.fromCharCode(65 + index)}`}
+                </button>
+              )
+            })}
           </div>
           <div className="studio-zoom" aria-label="Zoom do piano roll">
             <label>
@@ -854,6 +945,14 @@ export function StudioRoll({ guideNotes, guideSamples, session, editor }: Studio
           onClear={() => setSelection(null)}
           onSelectExecution={selectExecution}
         />
+        {comparison.length > 0 && onEndComparison && (
+          <TakeComparison
+            entries={comparisonAnalyses}
+            region={comparisonWindow}
+            onClose={onEndComparison}
+          />
+        )}
+        {aside}
       </div>
     </div>
   )

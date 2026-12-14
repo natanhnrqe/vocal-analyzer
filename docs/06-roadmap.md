@@ -279,9 +279,9 @@ Critérios verificados nesta etapa:
   estado de silêncio. Pausar interrompe o envio de amostras; retomar, buscar ou repetir abre
   uma nova passagem. **Limpar sua voz** descarta a captura.
 - A trajetória existe apenas em memória: áudio, gravações, histórico e pontuação não são
-  persistidos. Trocar de referência desmonta a sessão e libera microfone, contexto e
-  buffers. A atualização é incremental e o desenho decima por coluna de pixel preservando
-  os extremos.
+  persistidos neste marco (o Marco 2.10 adiciona o salvamento voluntário da execução). Trocar
+  de referência desmonta a sessão e libera microfone, contexto e buffers. A atualização é
+  incremental e o desenho decima por coluna de pixel preservando os extremos.
 - O alinhamento desconta a latência de saída e a latência de entrada reportada, com
   compensação manual em **Ajustes do microfone**. A precisão depende do navegador e do
   dispositivo.
@@ -326,8 +326,9 @@ Critérios verificados nesta etapa:
   inteira a cada seleção ou playhead. A decimação continua restrita ao desenho. Não há
   alinhamento elástico/DTW: desalinhamentos permanecem visíveis e limitam a comparação.
 - Não há nota final, porcentagem de acerto, ranking, medalha, aprovado/reprovado nem
-  classificação automática de qualidade vocal. Áudio, execução e histórico continuam sem
-  persistência.
+  classificação automática de qualidade vocal. No Marco 2.9, áudio, execução e histórico
+  continuam sem persistência; o Marco 2.10 adiciona apenas o salvamento explícito dos dados
+  de análise.
 
 Critérios verificados nesta etapa:
 
@@ -343,6 +344,54 @@ Critérios verificados nesta etapa:
       passagens por seek, estabilidade e ausência de pontuação/persistência.
 - [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 10 cenários
       descritos em [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#12-verificação-manual-do-marco-29).
+      Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
+
+### Marco 2.10 — Histórico de execuções vocais (implementado; validação manual pendente)
+
+- O histórico é **voluntário**: depois de finalizar uma captura, **Salvar execução** grava a
+  trajetória, as passagens, as lacunas e a confiança no mesmo SQLite da Biblioteca. O áudio do
+  microfone nunca é enviado nem armazenado; não há salvamento automático.
+- A migration 3 cria `vocal_takes`, `vocal_take_passes` e `vocal_take_events` com FK para a
+  referência, cascata, índices por referência/data e `UNIQUE(reference_id, client_token)`.
+  Bancos existentes são atualizados sem recriar nem apagar referências. A gravação de uma
+  execução inteira acontece em uma transação.
+- O contrato preserva `raw_hz` e `smoothed_hz`, `confidence`, `voiced`, `state` e os limites de
+  passagem/lacuna. Timestamps usam a linha do tempo da referência; o nome vazio recebe
+  `Execução AAAA-MM-DD HH:MM UTC` no servidor. Estruturas inválidas retornam `400 invalid_take`
+  de forma explícita, e não são decimadas nem truncadas.
+- `GET /references/{id}/takes` devolve só resumos e ordena por data; passagens e amostras são
+  buscadas em `GET /references/{id}/takes/{take_id}` apenas ao abrir ou comparar. Excluir uma
+  execução remove só ela; excluir a referência remove o histórico por cascata.
+- O painel discreto no editor lista nome, data/hora, duração e resumo, com estados de
+  carregando/vazio/falha e ações de abrir, excluir e comparar. **Abrir** reconstrói a captura no
+  mesmo piano roll, em revisão e sem microfone, preservando seleção, zoom, navegação, playhead
+  e comparação temporal. Uma nova captura não sobrescreve o que está salvo.
+- **Comparar** duas execuções desenha as duas trajetórias na mesma grade da referência, com
+  cores distintas, visibilidade independente, frequências/oitavas reais e lacunas sem conexão.
+  As métricas são calculadas por execução só na região temporal comum, com aviso quando a
+  correspondência não é confiável. Não há ranking, melhor execução, nota final, porcentagem de
+  acerto, veredito, classificação de qualidade nem DTW/alinhamento elástico.
+- A decimação continua restrita ao desenho; o detalhe persistido mantém a resolução original.
+  Limites documentados: 64 passagens, 200 mil eventos e timestamps de até 3.600 s.
+
+Critérios verificados nesta etapa:
+
+- [x] Salvar, listar, abrir, excluir e comparar execuções sem criar outra página ou piano roll.
+- [x] Migration compatível, transacional, com FK, cascata e índices por referência/data.
+- [x] Validação explícita de referência, estrutura, timestamps, frequências e passagens.
+- [x] Listagem só com resumos; detalhe completo buscado sob demanda; nenhuma duplicação por
+      reenvio idempotente.
+- [x] Histórico discreto com nome opcional, estados de carregamento/salvamento/abertura/exclusão
+      e exclusão individual.
+- [x] Abertura em revisão sem microfone, com trajetória, passagens, lacunas e confiança
+      restauradas no mesmo piano roll.
+- [x] Comparação de duas execuções com eixos/referência comuns, cores distintas, visibilidade
+      independente, lacunas sem conexão e métricas por região.
+- [x] Nenhum ranking, nota final, porcentagem de acerto, veredito, qualidade ou DTW.
+- [x] Testes backend e frontend do ciclo completo, integridade, limites, reconstrução,
+      comparação e ausência de persistência automática.
+- [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 13 passos de
+      [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#13-verificação-manual-do-marco-210).
       Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
 
 ### Tarefas técnicas
@@ -363,9 +412,10 @@ Critérios verificados nesta etapa:
 | T2.12 | Integrar separação automática, se aprovada. | T2.11 |
 
 **Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5; o Marco 2.6 adicionou a
-trajetória vocal contínua, o Marco 2.7 estendeu a comparação e o Marco 2.8 entregou a
-reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca. T2.5 continua parcial:
-o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12
+trajetória vocal contínua, o Marco 2.7 estendeu a comparação, o Marco 2.8 entregou a
+reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca e os Marcos 2.9 e 2.10
+entregaram a revisão da execução e o histórico voluntário no mesmo editor. T2.5 continua
+parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12
 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 
 ### Dependências

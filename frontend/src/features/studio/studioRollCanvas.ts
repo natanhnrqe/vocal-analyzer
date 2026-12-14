@@ -158,6 +158,12 @@ export interface StudioRollGap {
   endSeconds: number
 }
 
+export interface StudioRollComparison {
+  color: string
+  segments: readonly PianoRollPitchSegment[]
+  gaps: readonly StudioRollGap[]
+}
+
 function drawSelection(
   ctx: CanvasRenderingContext2D,
   layout: PianoRollLayout,
@@ -206,6 +212,7 @@ export function drawStudioRoll(
   layers: StudioRollLayers = { reference: true, execution: true },
   selection: StudioRollSelection | null = null,
   gaps: readonly StudioRollGap[] = [],
+  comparison: readonly StudioRollComparison[] = [],
 ) {
   const ink = LIBRARY_GRID
   const { left, top, plotWidth, plotBottom, rowHeight, minMidi, maxMidi } = layout
@@ -273,6 +280,19 @@ export function drawStudioRoll(
   if (layers.reference) drawEditorNotes(ctx, shapes, layout, selected)
   // The microphone remains visible on both sides of an exactly overlapping reference.
   if (layers.execution) drawContour(ctx, liveStrokes, '#00766f', 3)
+  comparison.forEach((item, index) => {
+    drawContour(ctx, buildPitchStrokes(item.segments, layout), item.color, 2.2)
+    // Lacunas são apenas marcas no rodapé; nenhum traço une os dois lados.
+    const gapY = plotBottom - 4 - index * 3
+    ctx.save()
+    ctx.fillStyle = item.color
+    for (const gap of item.gaps) {
+      const gapLeft = timeToX(Math.max(gap.startSeconds, layout.startSeconds), layout)
+      const gapRight = timeToX(Math.min(gap.endSeconds, layout.endSeconds), layout)
+      if (gapRight > gapLeft) ctx.fillRect(gapLeft, gapY, gapRight - gapLeft, 2)
+    }
+    ctx.restore()
+  })
   if (layers.reference) drawContour(ctx, guide, '#6f3325', 1.55)
   ctx.restore()
 }
