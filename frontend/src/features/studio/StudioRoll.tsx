@@ -3,7 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -48,6 +48,20 @@ import {
 import { ExecutionReview, type ExecutionSelection } from './ExecutionReview'
 import { PracticeEvolutionPanel } from './PracticeEvolutionPanel'
 import { PracticePanel } from './PracticePanel'
+import { PracticeStatusBar } from './PracticeStatusBar'
+import {
+  occurrenceRegion,
+  occurrenceStep,
+  practiceFeedbackAvailability,
+  practiceOccurrences,
+  type PracticeOccurrence,
+} from './practiceNavigation'
+import {
+  isActivationShortcutTarget,
+  isEditableShortcutTarget,
+  practiceShortcut,
+  type PracticeShortcutAction,
+} from './practiceShortcuts'
 import {
   consecutiveNoteIds,
   createPracticeConfig,
@@ -90,6 +104,27 @@ const frequencyFormat = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 })
+const ANALYSIS_REFRESH_MS = 700
+
+/**
+ * Avaliações sob demanda usam uma versão amostrada da captura. Durante a
+ * reprodução elas não são recalculadas a cada publicação do transporte, e ao
+ * pausar/encerrar o valor mais recente é aplicado imediatamente.
+ */
+function useThrottledTakeVersion(takeVersion: number, live: boolean, intervalMs: number) {
+  const latest = useRef(takeVersion)
+  const [version, setVersion] = useState(takeVersion)
+  useEffect(() => {
+    latest.current = takeVersion
+  }, [takeVersion])
+  useEffect(() => {
+    if (!live) return
+    const timer = window.setInterval(() => setVersion(latest.current), intervalMs)
+    return () => window.clearInterval(timer)
+  }, [live, intervalMs])
+  // Fora da reprodução a versão exata evita atraso ao pausar ou encerrar.
+  return live ? version : takeVersion
+}
 
 interface StudioRollProps {
   guideNotes: readonly PianoRollNote[]
@@ -130,7 +165,7 @@ function useMeasuredCanvas() {
 }
 
 function timeFromKey(
-  event: KeyboardEvent,
+  event: ReactKeyboardEvent,
   value: number,
   max: number,
   step: number,
@@ -239,6 +274,11 @@ export function StudioRoll({
     ? guideNotes.find((note) => note.id === editor.selectedId)
     : undefined
   const playing = phase === 'playing'
+  const analysisVersion = useThrottledTakeVersion(
+    takeVersion,
+    playing || session.draining,
+    ANALYSIS_REFRESH_MS,
+  )
   const [seconds, setSeconds] = useState(8)
   const [requestedStart, setRequestedStart] = useState(position)
   const [follow, setFollow] = useState(false)
@@ -267,6 +307,15 @@ export function StudioRoll({
   } | null>(null)
   const skipClick = useRef(false)
   const [noteRange, setNoteRange] = useState<{ anchorId: string; focusId: string } | null>(null)
+  const [diagnosticPick, setDiagnosticPick] = useState<{
+    takeId: number
+    noteId: string
+    region: PracticeRegion
+  } | null>(null)
+  const [activeOccurrence, setActiveOccurrence] = useState<{
+    takeId: number
+    id: string
+  } | null>(null)
   const [repeatPractice, setRepeatPractice] = useState(false)
   const [adjustedPractice, setAdjustedPractice] = useState<{
     key: string
@@ -312,7 +361,7 @@ export function StudioRoll({
   }, [selection, duration, takeId])
   const executionAnalysis = useMemo(
     () =>
-      selectionWindow && showTake && takeVersion > 0
+      selectionWindow && showTake && analysisVersion > 0
         ? analyzeExecutionRegion(
             take,
             selectionWindow.startSeconds,
@@ -320,11 +369,11 @@ export function StudioRoll({
             guideSamples,
           )
         : null,
-    [take, takeVersion, selectionWindow, showTake, guideSamples],
+    [take, analysisVersion, selectionWindow, showTake, guideSamples],
   )
   const musicalEvaluation = useMemo(
     () =>
-      selectionWindow && showTake && takeVersion > 0
+      selectionWindow && showTake && analysisVersion > 0
         ? evaluateExecutionRegion(
             take,
             guideNotes,
@@ -333,7 +382,7 @@ export function StudioRoll({
             { bpm },
           )
         : null,
-    [take, takeVersion, selectionWindow, showTake, guideNotes, bpm],
+    [take, analysisVersion, selectionWindow, showTake, guideNotes, bpm],
   )
   // A prática usa a seleção existente: notas consecutivas, seleção na grade ou
   // uma única nota. Nada é recalculado no playhead.
@@ -341,6 +390,14 @@ export function StudioRoll({
     region: PracticeRegion
     source: PracticeSource
   } | null>(() => {
+    if (
+      diagnosticPick &&
+      diagnosticPick.takeId === takeId &&
+      selectionWindow &&
+      samePracticeRegion(diagnosticPick.region, selectionWindow)
+    ) {
+      return { region: diagnosticPick.region, source: 'diagnostic' }
+    }
     if (noteRange) {
       const ids = consecutiveNoteIds(guideNotes, noteRange.anchorId, noteRange.focusId)
       const region = ids.length > 1 ? regionFromNotes(guideNotes, ids) : null
@@ -357,7 +414,7 @@ export function StudioRoll({
     }
     if (selected) return { region: regionFromNote(selected), source: 'note' }
     return null
-  }, [noteRange, guideNotes, selectionWindow, selected])
+  }, [diagnosticPick, takeId, selectionWindow, noteRange, guideNotes, selected])
   const practiceCandidateConfig = useMemo(
     () =>
       practiceCandidate
@@ -388,7 +445,7 @@ export function StudioRoll({
   ])
   const practiceEvaluation = useMemo(
     () =>
-      practiceConfig && showTake && takeVersion > 0
+      practiceConfig && showTake && analysisVersion > 0
         ? evaluateExecutionRegion(
             take,
             guideNotes,
@@ -397,7 +454,7 @@ export function StudioRoll({
             { bpm },
           )
         : null,
-    [take, takeVersion, practiceConfig, showTake, guideNotes, bpm],
+    [take, analysisVersion, practiceConfig, showTake, guideNotes, bpm],
   )
   const equivalentAttemptCount = useMemo(
     () =>
@@ -406,6 +463,26 @@ export function StudioRoll({
         : 0,
     [practice, practiceConfig],
   )
+  // A navegação usa a avaliação existente, nunca uma nota recalculada no playhead.
+  const navigationEvaluation = useMemo(() => {
+    if (!showTake || analysisVersion === 0 || playing || session.draining) return null
+    const ranges = take.passRanges()
+    if (ranges.length === 0) return null
+    const startSeconds = Math.min(...ranges.map((range) => range.startSeconds))
+    const endSeconds = Math.max(...ranges.map((range) => range.endSeconds))
+    if (endSeconds <= startSeconds) return null
+    return evaluateExecutionRegion(take, guideNotes, startSeconds, endSeconds, { bpm })
+  }, [take, analysisVersion, showTake, playing, session.draining, guideNotes, bpm])
+  const occurrences = useMemo(
+    () => (navigationEvaluation ? practiceOccurrences(navigationEvaluation) : []),
+    [navigationEvaluation],
+  )
+  const feedbackAvailability = practiceFeedbackAvailability(
+    practiceConfig ? practiceEvaluation : (musicalEvaluation ?? navigationEvaluation),
+    { hasTake: showTake, referenceAvailable: guideNotes.length > 0 },
+  )
+  // passRanges é barato e evita memorizar um valor que muda a cada captura.
+  const capturePassCount = take.passRanges().length
   // A evolução só aparece quando os dados carregados são do trecho atual.
   const evolutionShown =
     evolutionOpen &&
@@ -535,6 +612,9 @@ export function StudioRoll({
     [assignments, localGuideNotes, layout],
   )
   const selectedId = editor.selectedId
+  // Uma ocorrência pertence sempre à execução em que foi selecionada.
+  const activeOccurrenceId =
+    activeOccurrence && activeOccurrence.takeId === takeId ? activeOccurrence.id : null
 
   useEffect(() => {
     if (!canvasRef.current || width <= 0 || height <= 32) return
@@ -667,15 +747,56 @@ export function StudioRoll({
     return { x, y: event.clientY - bounds.top }
   }
 
+  function clearOccurrenceSelection() {
+    setDiagnosticPick(null)
+    setActiveOccurrence(null)
+  }
+
   function selectExecution() {
     const ranges = take.passRanges()
     if (ranges.length === 0) return
     setNoteRange(null)
+    clearOccurrenceSelection()
     setSelection({
       startSeconds: Math.min(...ranges.map((range) => range.startSeconds)),
       endSeconds: Math.max(...ranges.map((range) => range.endSeconds)),
       takeId,
     })
+  }
+
+  function focusOccurrence(occurrence: PracticeOccurrence) {
+    const region = occurrenceRegion(occurrence)
+    setNoteRange(null)
+    setActiveOccurrence({ takeId, id: occurrence.id })
+    setDiagnosticPick({ takeId, noteId: occurrence.noteId, region })
+    setSelection({ ...region, takeId })
+    editor.onSelect(occurrence.noteId)
+    if (occurrence.startSeconds < start || occurrence.endSeconds > end) {
+      pan(occurrence.startSeconds - span * 0.2)
+    }
+    if (
+      pitchZoom > 0 &&
+      occurrence.midi !== null &&
+      (occurrence.midi < minMidi || occurrence.midi > maxMidi)
+    ) {
+      setPitchCenter(occurrence.midi)
+    }
+    setEvolutionOpen(false)
+    if (practice) practice.onCloseEvolution()
+  }
+
+  function navigateOccurrence(direction: -1 | 1) {
+    const result = occurrenceStep(occurrences, activeOccurrenceId, direction)
+    if (result) focusOccurrence(result.occurrence)
+  }
+
+  function practiceOccurrence(occurrence: PracticeOccurrence) {
+    focusOccurrence(occurrence)
+    const config = createPracticeConfig(occurrenceRegion(occurrence), duration, {
+      repeat: repeatPractice,
+      source: 'diagnostic',
+    })
+    if (config) startPractice(config)
   }
 
   function startPractice(config: PracticeConfig) {
@@ -714,10 +835,59 @@ export function StudioRoll({
     practice.onLoadEvolution(practiceConfig)
   }
 
+  function runPracticeShortcut(event: globalThis.KeyboardEvent) {
+    const action: PracticeShortcutAction | null = practiceShortcut(event, {
+      editable: isEditableShortcutTarget(event.target),
+      activationControl: isActivationShortcutTarget(event.target),
+      configured: practiceConfig !== null,
+      active: session.practice,
+      hasOccurrences: occurrences.length > 0,
+    })
+    if (!action) return
+    event.preventDefault()
+    switch (action) {
+      case 'start':
+      case 'restart':
+        if (practiceConfig) startPractice(practiceConfig)
+        break
+      case 'togglePlayback':
+        if (playing || phase === 'loading') session.pause()
+        else void session.play()
+        break
+      case 'end':
+        endPractice()
+        break
+      case 'toggleRepeat': {
+        if (!practiceConfig) break
+        const next = { ...practiceConfig, repeat: !practiceConfig.repeat }
+        changePracticeConfig(next)
+        if (session.practice) startPractice(next)
+        break
+      }
+      case 'previousOccurrence':
+        navigateOccurrence(-1)
+        break
+      case 'nextOccurrence':
+        navigateOccurrence(1)
+        break
+    }
+  }
+
+  const shortcutRef = useRef(runPracticeShortcut)
+  shortcutRef.current = runPracticeShortcut
+  useEffect(() => {
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      shortcutRef.current(event)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   function beginSelection(event: PointerEvent<HTMLCanvasElement>) {
     if (!event.isPrimary || event.button !== 0) return
     const point = plotPoint(event)
     if (point.x < gutter || point.y < layout.top) return
+    clearOccurrenceSelection()
     skipClick.current = false
     selectionDrag.current = {
       pointerId: event.pointerId,
@@ -735,6 +905,7 @@ export function StudioRoll({
     if (!drag.moved && Math.abs(point.x - drag.startX) < 4) return
     drag.moved = true
     setNoteRange(null)
+    clearOccurrenceSelection()
     setHoverTime(null)
     const seconds = clamp(xToTime(point.x, layout), 0, duration)
     setSelection({
@@ -765,6 +936,7 @@ export function StudioRoll({
     } else {
       setNoteRange(null)
     }
+    clearOccurrenceSelection()
     if (note.startSeconds < start || note.startSeconds > end) pan(note.startSeconds - span * 0.22)
     if (pitchZoom && (note.midi < minMidi || note.midi > maxMidi)) setPitchCenter(note.midi)
     editor.onSelect(note.id)
@@ -825,6 +997,29 @@ export function StudioRoll({
     )
   }
 
+  const practiceDetail =
+    session.practice && excerpt
+      ? `Trecho ${formatStudioTime(excerpt.start, true)} – ${formatStudioTime(excerpt.end, true)} · ${
+          excerpt.repeat ? 'repetição automática' : 'uma passagem'
+        } · velocidade 1,0×`
+      : reviewing && session.practiceRanges.length === 1
+        ? `Trecho praticado ${formatStudioTime(
+            session.practiceRanges[0].startSeconds,
+            true,
+          )} – ${formatStudioTime(session.practiceRanges[0].endSeconds, true)}`
+        : reviewing
+          ? 'A execução permanece em memória para revisão.'
+          : practiceConfig
+            ? `Trecho ${formatStudioTime(practiceConfig.startSeconds, true)} – ${formatStudioTime(
+                practiceConfig.endSeconds,
+                true,
+              )} · aguardando início`
+            : null
+  const practiceHint = reviewing
+    ? 'Revise no piano roll, salve explicitamente em Execuções salvas ou descarte a execução. Nada é salvo automaticamente.'
+    : practiceConfig && !session.practice
+      ? 'Use Iniciar prática no painel, ou P. O microfone é opcional e a velocidade permanece em 1,0×.'
+      : null
   const x = timeToX(displayedPosition, layout)
   const excerptStart = excerpt && Math.max(excerpt.start, start)
   const excerptEnd = excerpt && Math.min(excerpt.end, end)
@@ -832,6 +1027,23 @@ export function StudioRoll({
   return (
     <div className="studio-roll-frame studio-roll-frame--editor">
       <div className="studio-roll-main">
+        <PracticeStatusBar
+          status={{
+            configured: practiceConfig !== null,
+            active: session.practice,
+            phase,
+            microphone,
+            microphoneActive,
+            draining: session.draining,
+            reviewing,
+            practiced: session.practiceRanges.length > 0,
+            hasTake: showTake,
+            passCount: capturePassCount,
+            feedback: feedbackAvailability,
+          }}
+          detail={practiceDetail}
+          hint={practiceHint}
+        />
         <div className="studio-roll-tools">
           <div className="studio-voices">
             <span className="reference-editor__curve-label">Voz de referência</span>
@@ -1046,15 +1258,18 @@ export function StudioRoll({
                 } else {
                   setNoteRange(null)
                 }
+                clearOccurrenceSelection()
                 editor.onSelect(note.id)
               } else {
                 setNoteRange(null)
+                clearOccurrenceSelection()
                 seekFromEditor(xToTime(point.x, layout))
               }
             }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 setNoteRange(null)
+                clearOccurrenceSelection()
                 editor.onSelect(null)
               } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
                 selectAdjacentNote(event.key === 'ArrowRight' ? 1 : -1, event.shiftKey)
@@ -1198,14 +1413,20 @@ export function StudioRoll({
           config={practiceConfig}
           duration={duration}
           active={session.practice}
+          playing={playing}
           hasTake={showTake}
           feedback={practiceEvaluation}
           referenceAvailable={guideNotes.length > 0}
           practiceRanges={session.practiceRanges}
           equivalentAttemptCount={equivalentAttemptCount}
+          occurrences={occurrences}
+          activeOccurrenceId={activeOccurrenceId}
           onConfig={changePracticeConfig}
           onStart={startPractice}
           onEnd={endPractice}
+          onNavigateOccurrence={navigateOccurrence}
+          onPracticeOccurrence={practiceOccurrence}
+          onSelectExecution={selectExecution}
           onShowEvolution={toggleEvolution}
           evolutionOpen={evolutionShown}
         />
@@ -1227,10 +1448,14 @@ export function StudioRoll({
           selection={selectionWindow}
           referenceAvailable={guideSamples.length > 0}
           hasTake={showTake}
-          onClear={() => setSelection(null)}
+          onClear={() => {
+            clearOccurrenceSelection()
+            setSelection(null)
+          }}
           onSelectExecution={selectExecution}
           onSelectNote={(id) => {
             setNoteRange(null)
+            clearOccurrenceSelection()
             editor.onSelect(id)
           }}
         />

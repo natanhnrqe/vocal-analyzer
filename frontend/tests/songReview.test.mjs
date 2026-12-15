@@ -161,6 +161,27 @@ test('discarding the finished take clears the data without changing navigation',
   assert.equal(state.position, 25)
 })
 
+test('discarding or replacing the take clears the practiced region and review state', () => {
+  const h = setup()
+  h.session.loadTake([[pitchEvent(12.1, 220)]], { startSeconds: 12, endSeconds: 14 })
+  assert.equal(h.snapshot().reviewing, true)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 12, endSeconds: 14 }])
+
+  h.session.discardTake()
+  assert.equal(h.snapshot().reviewing, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [])
+
+  h.session.loadTake([[pitchEvent(20.1, 220)]], { startSeconds: 20, endSeconds: 22 })
+  h.session.startNewTake()
+  assert.deepEqual(h.snapshot().practiceRanges, [])
+  assert.equal(h.snapshot().excerpt, null)
+
+  h.session.loadTake([[pitchEvent(30.1, 220)]], { startSeconds: 30, endSeconds: 32 })
+  h.session.clearTake()
+  assert.equal(h.snapshot().reviewing, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [])
+})
+
 test('starting a new take clears the previous execution before any new sample arrives', async () => {
   const h = setup()
   await capture(h, 5, 220)

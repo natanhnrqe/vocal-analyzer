@@ -929,7 +929,7 @@ pnpm build
 
 ## 10. Próximos passos (Marco 3.0+)
 
-1. **Validação manual dos Marcos 2.9 e 2.10** com microfone e fones reais e correções de
+1. **Validação manual dos Marcos 2.9 a 2.13** com microfone e fones reais e correções de
    usabilidade encontradas nessa validação.
 2. **Calibração automática de latência** por retorno de áudio controlado, reduzindo o ajuste
    manual disponível nos Marcos 2.8/2.9.
@@ -1395,7 +1395,7 @@ também não recalcula nada a cada playhead e não compara trechos diferentes.
   grupos distintos.
 - A evolução usa apenas tentativas persistidas com trecho associado; execuções antigas ou com
   trechos misturados não participam.
-- A validação manual física dos Marcos 2.9–2.12 permanece pendente.
+- A validação manual física dos Marcos 2.9–2.13 permanece pendente.
 
 ### 15.9 Testes automatizados
 
@@ -1453,3 +1453,167 @@ Pré-requisitos: backend e frontend em execução, referência importada de
     salvar; confirme que o áudio do microfone não aparece em `backend/data`, que o controle de
     velocidade está ausente e documentado e que `test/Radiohead - Creep (Vocals Only).wav` não foi
     versionado.
+
+## 16. Refinamento da prática vocal do Marco 2.13
+
+> **Estado.** Implementado e coberto por testes automatizados; a validação manual física continua
+> **pendente**. O Marco 2.13 refina a prática do Marco 2.12 sem criar página, piano roll, painel ou
+> transporte paralelo: navegação de ocorrências, atalhos, estados, feedback ao vivo e transição para
+> revisão/salvamento continuam dentro do editor e dos controles existentes.
+
+### 16.1 Ocorrências e navegação
+
+`practiceNavigation.ts` deriva ocorrências diretamente dos estados de `NoteEvaluation` produzidos
+por `evaluateExecutionRegion` no Marco 2.11, sem segundo motor de avaliação. Cada ocorrência guarda
+a nota, a categoria, o intervalo `[início, fim)`, o rótulo e o tom visual já usados no diagnóstico.
+
+| Categoria | Origem no Marco 2.11 |
+| --- | --- |
+| `octave` | `status: octave`, `octave_above`/`octave_below`, oitava inconsistente ou diferença de oitava |
+| `pitch` | `different_note`, `different_pitch` |
+| `coverage` | `omitted`/`no_pitch` |
+| `extra` | `status: extra` |
+| `confidence` | ambígua, não avaliável, baixa confiança, amostras insuficientes, cobertura parcial ou lacuna |
+| `stability` | pitch instável ou mudança abrupta acima do limiar |
+| `rhythm` | início fora da tolerância ou nota interrompida |
+| `duration` | duração diferente da referência |
+
+Notas correspondentes apenas por estarem acima/abaixo do centro **não** viram ocorrência; vibrato
+também não é tratado como erro. As ocorrências são cronológicas, sem ranking. A navegação é
+circular (`[` e `]` ou botões no painel), destaca a região no piano roll, move o viewport quando a
+ocorrência está fora da janela, seleciona a nota correspondente e permite iniciar a prática
+exatamente naquele intervalo. Selecionar manualmente uma nota, arrastar na grade, limpar a seleção
+ou revisar a execução inteira descarta a ocorrência diagnóstica ativa. A prática iniciada pela
+ocorrência mantém a associação ao trecho para salvamento, como no Marco 2.12.
+
+### 16.2 Feedback ao vivo
+
+- Durante a reprodução, as avaliações usam uma versão **amostrada** da captura a cada ~700 ms
+  (`useThrottledTakeVersion`), em vez de recalcular a cada publicação do playhead. Ao pausar ou
+  encerrar, a versão exata é aplicada imediatamente.
+- A navegação de ocorrências é recalculada apenas fora da reprodução (`playing`/`draining`), para
+  não executar avaliação pesada no caminho do playhead. Com a reprodução ativa, o painel pede pausa
+  antes de atualizar as ocorrências.
+- `practiceFeedbackAvailability` usa o mesmo critério do Marco 2.12: sem captura (`none`), dados
+  insuficientes (`limited`) quando não há referência, notas de referência, cobertura mínima ou nota
+  confiável, e `available` caso contrário. O limite de cobertura vem de
+  `evaluation.thresholds.minCoverageRatio`, mantendo o critério do Marco 2.11.
+- O retorno prioriza o trecho: cobertura, desvio, distribuição, início, duração, estabilidade,
+  contagens e até três pontos a observar. Continua sem pontuação, percentual único, ranking ou
+  correção automática de oitava.
+
+### 16.3 Atalhos
+
+| Tecla | Ação | Disponível quando |
+| --- | --- | --- |
+| `P` | iniciar ou reiniciar a prática do trecho | existe trecho configurado |
+| `Espaço` | pausar/retomar | a prática está ativa |
+| `R` | reiniciar o trecho | prática ativa e trecho configurado |
+| `E` | encerrar a prática | prática ativa |
+| `[` / `]` | ocorrência anterior/próxima | há ocorrências |
+| `A` | alternar repetição automática | existe trecho configurado |
+
+Os atalhos são exibidos como `<kbd>` junto aos controles correspondentes. São ignorados em `input`,
+`textarea`, `select`, `option`, `contenteditable` e papéis editáveis, com `Ctrl`/`Alt`/`Meta` ou em
+repetição de tecla. `Espaço` não é capturado quando o foco está em botão, link, checkbox, rádio,
+switch, aba, item de menu ou `summary`, preservando a ativação nativa. Os handlers usam as mesmas
+funções dos botões (`startPractice`, `endPractice`, `navigateOccurrence`, repetição), sem novo
+transporte e sem alterar o ciclo de vida do Marco 2.12.
+
+### 16.4 Estados visíveis
+
+`practiceStatus.ts` + `PracticeStatusBar.tsx` exibem uma faixa compacta acima do piano roll, sem
+substituir o transporte nem o painel lateral:
+
+- visualizando a referência;
+- prática configurada, aguardando início;
+- praticando com a referência tocando, preparando ou pausada;
+- microfone ativando, ativo em tempo real, sem sinal ou liberado;
+- passagem concluída ou quantidade de passagens capturadas;
+- finalizando a passagem (`draining`);
+- execução em revisão (com “prática encerrada” apenas quando houve prática de trecho);
+- diagnóstico disponível ou dados insuficientes.
+
+A faixa mantém a identidade visual e a trajetória ciano/turquesa; os chips usam os mesmos tokens de
+cor do editor. O detalhe do trecho ativo/revisado aparece em texto curto abaixo dos chips.
+
+### 16.5 Transição para revisão, salvamento e descarte
+
+- O fim da prática preserva a execução em memória, limpa o trecho ativo, libera o microfone e
+  mantém a associação ao trecho para o salvamento explícito.
+- A revisão continua no piano roll existente; salvar é sempre uma ação explícita e idempotente, com
+  `practice_start_seconds`/`practice_end_seconds` da migration 4. Nada é salvo automaticamente.
+- Descartar, iniciar nova execução ou limpar a captura removem também a associação ao trecho e o
+  estado de revisão. A troca de referência desmonta a sessão e libera microfone e áudio.
+- Execuções antigas, sem trecho ou com trechos misturados, continuam compatíveis e aparecem sem
+  associação; nenhuma persistência foi alterada neste marco.
+
+### 16.6 Desempenho e limpeza
+
+Captura, reprodução, avaliação e apresentação continuam separadas. As ocorrências são um recorte
+puro da avaliação existente; o feedback ao vivo é limitado a ~0,8 s; a navegação não avalia durante
+a reprodução; e nenhum recurso novo fica aberto ao encerrar a prática, descartar a execução ou
+trocar a referência. Não foram adicionadas dependências.
+
+### 16.7 Limitações conhecidas
+
+- A validação manual física dos Marcos 2.9–2.13 permanece pendente.
+- As ocorrências não são atualizadas em tempo real durante a reprodução; é preciso pausar.
+- A classificação de ocorrência herda os limiares e a cobertura do Marco 2.11; não há novo critério
+  musical.
+- O feedback ao vivo pode atrasar até ~0,8 s em relação à captura, por decisão de desempenho.
+- A velocidade permanece 1,0× e o trecho continua sendo uma janela temporal, sem edição de notas.
+
+### 16.8 Testes automatizados
+
+- `frontend/tests/practiceNavigation.test.mjs`: categorias derivadas dos estados de 2.11
+  (afinação, oitava, ritmo, duração, estabilidade, confiança, cobertura e adicional), exclusão de
+  notas correspondentes e vibrato, navegação circular, região da ocorrência, contagens,
+  disponibilidade do feedback e conversão de ocorrência em trecho praticável.
+- `frontend/tests/practiceShortcuts.test.mjs`: mapeamento de teclas, disponibilidade por contexto,
+  bloqueio em campos editáveis, controles de ativação nativa, modificadores e repetição.
+- `frontend/tests/practiceStatus.test.mjs`: estados de visualização, configuração, reprodução,
+  pausa, microfone, passagem, revisão, diagnóstico disponível/insuficiente e revisão sem prática.
+- `frontend/tests/songTransport.test.mjs` e `frontend/tests/songReview.test.mjs`: reprodução limitada,
+  pausa/retomada, reinício, encerramento, repetição, associação ao trecho, descarte, nova execução,
+  limpeza e compatibilidade com takes antigos.
+- Os testes dos Marcos 2.9–2.12 foram mantidos e continuam executando.
+
+### 16.9 Verificação manual do Marco 2.13
+
+> **Não executada neste ambiente.** Exige microfone e fones físicos e o arquivo local
+> `test/Radiohead - Creep (Vocals Only).wav`. O marco permanece **implementado, mas não declarado
+> concluído** até a execução deste roteiro.
+
+Pré-requisitos: backend e frontend em execução, referência importada de
+`test/Radiohead - Creep (Vocals Only).wav` com notas analisadas, microfone e fones conectados.
+
+1. **Navegação**: depois de uma execução com notas fora da tolerância, use `]`, `[` e os botões do
+   painel; confirme o destaque no piano roll, o deslocamento do viewport e o contador “n de total”.
+2. **Posicionamento**: selecione uma ocorrência distante e confirme que o playhead/seleção fica na
+   região correta, com a nota correspondente destacada.
+3. **Prática pela ocorrência**: use **Praticar esta região**; confirme que a reprodução começa no
+   início da ocorrência e termina no fim dela, mantendo o mesmo piano roll e transporte.
+4. **Ocorrência sem erro**: execute um trecho afinado dentro da tolerância (inclusive levemente
+   acima/abaixo e com vibrato) e confirme que ele não aparece como ocorrência.
+5. **Atalhos**: use `P`, `Espaço`, `R`, `E`, `[`, `]` e `A`; confirme que cada um executa a mesma
+   ação do botão correspondente e que os `<kbd>` aparecem junto aos controles.
+6. **Conflitos**: digite em um campo de texto, alterne um checkbox com `Espaço`, use `Ctrl`/`Meta` e
+   mantenha uma tecla pressionada; confirme que os atalhos não interferem.
+7. **Pausa/retomada**: pause e retome por `Espaço` e pelo transporte; confirme que prática, trecho e
+   captura permanecem sincronizados e que o diagnóstico ao vivo estabiliza após ~0,8 s.
+8. **Reinício e encerramento**: reinicie por `R`/botão e encerre por `E`/botão; confirme que o
+   reinício preserva o trecho e que o encerramento para o áudio, libera o microfone e mantém a
+   execução em memória.
+9. **Repetição automática**: alterne por `A`, cante duas voltas e confirme passagens separadas, sem
+   ligar o fim ao início nem misturar timestamps.
+10. **Feedback ao vivo**: durante a reprodução, confirme que o retorno acompanha a prática sem
+    recarregar o piano roll e que, com cobertura baixa, aparece **Dados insuficientes** em vez de
+    diagnóstico definitivo.
+11. **Revisão e salvamento**: encerre, confirme o estado “execução em revisão”, salve explicitamente
+    e verifique no histórico o trecho associado; nada deve ser salvo sem a ação.
+12. **Descarte e nova execução**: descarte a execução e inicie outra; confirme que associação,
+    trecho e estado de revisão foram limpos e que nenhuma tentativa anterior foi sobrescrita.
+13. **Troca de referência e limpeza**: troque de referência durante ou depois da prática e confirme
+    que microfone, contexto de áudio, repetição e seleção diagnóstica foram encerrados; confirme
+    também que execuções antigas abrem normalmente e que o WAV de teste não foi versionado.

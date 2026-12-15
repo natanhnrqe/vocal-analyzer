@@ -410,6 +410,11 @@ function SongSession({
           >
             <StudioIcon name={playing || loading ? 'pause' : 'play'} />
             <span>{playing ? 'Pausar' : loading ? 'Cancelar' : 'Reproduzir'}</span>
+            {session.practice && (
+              <kbd className="studio-shortcut" title="Atalho Espaço: pausar ou retomar">
+                Espaço
+              </kbd>
+            )}
           </button>
           <button
             className="studio-icon-button"
@@ -475,22 +480,6 @@ function SongSession({
           )}
         </div>
       </div>
-
-      {session.practice && session.excerpt && (
-        <p className="studio-message studio-practice-status" role="status">
-          Praticando {formatStudioTime(session.excerpt.start, true)} –{' '}
-          {formatStudioTime(session.excerpt.end, true)} ·{' '}
-          {session.excerpt.repeat ? 'repetição automática' : 'uma passagem'}. Use pausar/retomar no
-          transporte e encerre no painel de prática.
-        </p>
-      )}
-
-      {reviewing && (
-        <p className="studio-message studio-review-status" role="status">
-          Execução finalizada e preservada apenas em memória. Navegue pelo piano roll e arraste
-          sobre a grade para revisar um trecho; o microfone já foi liberado.
-        </p>
-      )}
 
       {canOpenSettings && settings && (
         <div className="studio-settings">

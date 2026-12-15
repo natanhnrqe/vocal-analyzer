@@ -525,6 +525,54 @@ Critérios verificados nesta etapa:
       [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#15-treinamento-vocal-orientado-pelos-diagnósticos-do-marco-212).
       Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
 
+### Marco 2.13 — Refinamento da experiência de prática (implementado; validação manual pendente)
+
+- A estratégia, a navegação, os atalhos, os estados, o feedback ao vivo, a transição para
+  revisão/salvamento e o roteiro manual estão em
+  [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#16-refinamento-da-prática-vocal-do-marco-213).
+- `practiceNavigation.ts` deriva ocorrências cronológicas dos estados já produzidos por
+  `evaluateExecutionRegion`: afinação, oitava, ritmo, duração, estabilidade, baixa confiança,
+  cobertura e nota adicional. Notas correspondentes apenas acima/abaixo do centro e vibrato não
+  viram ocorrência; não há novo motor nem ranking.
+- A navegação `[`/`]`/botões posiciona e destaca a região no piano roll, move o viewport, seleciona
+  a nota e permite iniciar a prática exatamente no intervalo da ocorrência. Seleção manual, arraste,
+  limpeza ou revisão inteira descartam a ocorrência diagnóstica ativa; a associação ao trecho é
+  preservada no salvamento.
+- `practiceShortcuts.ts` concentra `P` (iniciar/reiniciar), `Espaço` (pausar/retomar), `R`
+  (reiniciar), `E` (encerrar), `[`/`]` (ocorrências) e `A` (repetição), exibidos como `<kbd>` junto
+  aos controles. Atalhos são ignorados em campos editáveis, com `Ctrl`/`Alt`/`Meta`, em repetição e
+  quando `Espaço` acionaria um controle nativo.
+- `practiceStatus.ts`/`PracticeStatusBar.tsx` mostram visualização, prática configurada,
+  reprodução, captura, pausa, passagem concluída, revisão, diagnóstico disponível ou dados
+  insuficientes, mantendo paleta e trajetória ciano/turquesa.
+- O feedback ao vivo usa uma versão amostrada da captura (~700 ms) durante a reprodução e a versão
+  exata ao pausar/encerrar; a navegação não recalcula ocorrências durante a reprodução. A avaliação,
+  a captura, a reprodução e a apresentação continuam separadas, sem recalcular a cada playhead.
+- A transição encerra a prática mantendo a execução e o trecho em memória para revisão e salvamento
+  explícito; descartar, nova execução ou limpar captura removem também a associação e o estado de
+  revisão. Execuções antigas e trechos misturados permanecem compatíveis; nenhuma persistência foi
+  alterada neste marco.
+
+Critérios verificados nesta etapa:
+
+- [x] Ocorrências derivadas da avaliação do Marco 2.11, priorizadas pelo trecho, sem transformar
+      toda diferença de afinação em erro e sem penalizar vibrato.
+- [x] Navegação circular com posicionamento/destaque no piano roll e prática a partir da ocorrência.
+- [x] Atalhos sem conflito com campos editáveis, controles nativos e modificadores; mesmas funções
+      dos controles visuais e dicas `<kbd>`.
+- [x] Estados visuais distintos para visualização, configuração, reprodução, captura, pausa,
+      passagem, revisão e suficiência do diagnóstico.
+- [x] Feedback ao vivo amostrado, dados insuficientes explícitos e ausência de pontuação/ranking.
+- [x] Transição clara para revisão, salvamento explícito, descarte, troca de referência e limpeza de
+      recursos, preservando a associação ao trecho.
+- [x] Compatibilidade com execuções antigas e persistência inalterada.
+- [x] Testes de navegação, posicionamento, atalhos, estados, feedback, ciclo de vida, descarte,
+      troca de referência e compatibilidade; suíte completa backend/frontend, lint, typecheck,
+      formatação e build aprovados.
+- [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 13 cenários de
+      [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#169-verificação-manual-do-marco-213).
+      Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -546,8 +594,10 @@ Critérios verificados nesta etapa:
 trajetória vocal contínua, o Marco 2.7 estendeu a comparação, o Marco 2.8 entregou a
 reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca e os Marcos 2.9, 2.10 e 2.11
 entregaram a revisão da execução, o histórico voluntário e a avaliação musical explicável no
-mesmo editor. T2.5 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem
-onsets/DTW. T2.11 e T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
+mesmo editor. O Marco 2.12 adicionou a prática por trecho com feedback e evolução, e o Marco 2.13
+refinou navegação de ocorrências, atalhos, estados e transição para revisão/salvamento. T2.5
+continua parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e
+T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 
 ### Dependências
 
