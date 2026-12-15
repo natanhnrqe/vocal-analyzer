@@ -464,6 +464,67 @@ Critérios verificados nesta etapa:
       [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#14-avaliação-musical-do-marco-211).
       Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
 
+### Marco 2.12 — Treinamento vocal orientado pelos diagnósticos (implementado; validação manual pendente)
+
+- A estratégia, o ciclo de vida, a associação ao trecho, o feedback, a evolução, as limitações e o
+  roteiro manual dos 13 cenários estão em
+  [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#15-treinamento-vocal-orientado-pelos-diagnósticos-do-marco-212).
+- `practiceModel.ts` concentra a seleção e a configuração do trecho: nota, várias notas
+  consecutivas (`Shift+clique`/`Shift+setas`), seleção existente na grade, diagnóstico e ajuste
+  manual de limites (mínimo de 0,12 s), sem duplicar a seleção temporal do editor.
+- A prática estende `songSession.ts` e reutiliza o transporte, o relógio audível, a compensação de
+  latência e a captura dos marcos anteriores. `startPractice(excerpt)` limita a reprodução ao
+  trecho; pausa/retomada preservam a prática; `endPractice` encerra, limpa o trecho ativo e libera
+  o microfone sem descartar a execução. Parar/seek/troca de referência encerram a prática e
+  descartar/nova execução limpam os trechos praticados.
+- **Repetição**: manual (“Reiniciar trecho”) e automática (`loopStart`/`loopEnd` no mesmo
+  `AudioBufferSourceNode`). `alignCapturePasses`/`take.breakPass()` mantêm cada volta como
+  passagem separada, sem ligar fim ao início nem misturar timestamps.
+- **Feedback contextual**: painel discreto na coluna do editor reaproveita
+  `evaluateExecutionRegion` (Marco 2.11), mostra cobertura e métricas resumidas, até três pontos a
+  observar e não emite diagnóstico definitivo com dados insuficientes. Vibrato não é penalizado e
+  oitavas não são corrigidas. Nada é recalculado a cada playhead.
+- **Velocidade omitida**: `playbackRate` desloca frequências ao resamplear o áudio e tornaria a
+  avaliação de afinação inconsistente; a reprodução permanece em 1,0× e a limitação está
+  documentada.
+- **Persistência**: migration 4 adiciona `practice_start_seconds`/`practice_end_seconds` a
+  `vocal_takes` (compatível com takes antigos; `SCHEMA_VERSION` dos eventos inalterado). A
+  tentativa só é associada a um trecho quando todos os trechos praticados são equivalentes; trechos
+  misturados ou captura fora do trecho ficam sem associação. Salvar continua manual e idempotente.
+- **Evolução por trecho**: `practiceEvolution.ts` considera apenas tentativas salvas com trecho
+  equivalente, avalia cada uma na região do trecho e exibe faixas descritivas e contagens. Cobertura
+  insuficiente é sinalizada e excluída do agregado; não há ranking, medalha, pontuação, percentual
+  único ou suposição de que a tentativa mais recente é melhor.
+- Editor, piano roll, notas/curva âmbar, trajetória ciano/verde-água, diagnósticos do Marco 2.11,
+  histórico do Marco 2.10, zoom, playhead, navegação, seleção e identidade visual foram preservados,
+  sem nova página, painel duplicado ou transporte paralelo.
+
+Critérios verificados nesta etapa:
+
+- [x] Seleção por nota, notas consecutivas, região manual, seleção existente e diagnóstico, com
+      limites ajustáveis e ação discreta de prática.
+- [x] Prática integrada ao editor/transporte atuais, com reprodução limitada, pausa/retomada,
+      encerramento, microfone opcional e repetição manual/automática.
+- [x] Repetição automática recria a passagem sem conectar o fim ao início nem contaminar
+      tentativas.
+- [x] Configuração do trecho, estado da sessão, reprodução, captura, passagens, diagnósticos e
+      histórico/evolução separados; detector e avaliação reutilizados sem recálculo por playhead.
+- [x] Velocidade omitida por inviabilidade técnica de preservar as frequências avaliadas,
+      documentada como limitação.
+- [x] Persistência do trecho via migration 4 compatível, associação apenas para trecho único
+      equivalente, sem sobrescrita nem salvamento automático.
+- [x] Feedback contextual priorizado, sem diagnóstico definitivo com dados insuficientes, sem
+      penalizar vibrato e sem corrigir oitava.
+- [x] Evolução apenas em trechos equivalentes, com distribuição, desvio, início, duração,
+      estabilidade, oitavas, omitidas/adicionais e cobertura; cobertura insuficiente explícita e
+      sem ranking/pontuação.
+- [x] Encerramento, pausa, troca de referência e liberação de recursos tratados.
+- [x] Testes de seleção, reprodução, captura, associação, feedback, evolução e histórico; suíte
+      completa backend/frontend, lint, typecheck, formatação e build aprovados.
+- [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 13 cenários de
+      [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#15-treinamento-vocal-orientado-pelos-diagnósticos-do-marco-212).
+      Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |

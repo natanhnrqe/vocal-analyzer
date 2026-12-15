@@ -245,6 +245,8 @@ class VocalTake:
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     schema_version: int = SCHEMA_VERSION
     client_token: str | None = None
+    practice_start_seconds: float | None = None
+    practice_end_seconds: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -279,6 +281,30 @@ class VocalTake:
             raise TakeValidationError("schema_version deve ser inteiro.")
         if self.schema_version < 1:
             raise TakeValidationError("schema_version deve ser positivo.")
+
+        practice_start = self.practice_start_seconds
+        practice_end = self.practice_end_seconds
+        if (practice_start is None) != (practice_end is None):
+            raise TakeValidationError(
+                "O trecho praticado precisa dos limites inicial e final, ou de nenhum."
+            )
+        if practice_start is not None and practice_end is not None:
+            start = _require_finite(practice_start, "practice_start_seconds")
+            end = _require_finite(practice_end, "practice_end_seconds")
+            if start < 0 or start > MAX_TAKE_SECONDS:
+                raise TakeValidationError(
+                    f"practice_start_seconds deve estar entre 0 e {MAX_TAKE_SECONDS:g}."
+                )
+            if end <= start:
+                raise TakeValidationError(
+                    "practice_end_seconds deve ser maior que practice_start_seconds."
+                )
+            if end > MAX_TAKE_SECONDS:
+                raise TakeValidationError(
+                    f"practice_end_seconds deve ser até {MAX_TAKE_SECONDS:g}."
+                )
+            object.__setattr__(self, "practice_start_seconds", start)
+            object.__setattr__(self, "practice_end_seconds", end)
 
     @property
     def duration_seconds(self) -> float:
@@ -320,6 +346,8 @@ class VocalTake:
             voiced_sample_count=self.voiced_sample_count,
             gap_count=self.gap_count,
             schema_version=self.schema_version,
+            practice_start_seconds=self.practice_start_seconds,
+            practice_end_seconds=self.practice_end_seconds,
         )
 
 
@@ -337,3 +365,5 @@ class VocalTakeSummary:
     voiced_sample_count: int
     gap_count: int
     schema_version: int
+    practice_start_seconds: float | None = None
+    practice_end_seconds: float | None = None

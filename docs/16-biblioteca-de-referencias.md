@@ -1275,3 +1275,181 @@ e fones conectados, volume da referência audível e **Ajustes do microfone** di
     nem melhor execução. Compare trechos diferentes e confirme que a evolução fica indisponível.
     Pare o backend e confirme os estados de falha; verifique que nenhum áudio do microfone foi
     gravado em `backend/data` e que o arquivo de teste não foi versionado.
+
+## 15. Treinamento vocal orientado pelos diagnósticos do Marco 2.12
+
+> **Estratégia e estado.** O treinamento reaproveita o editor, o piano roll, o transporte, a
+> captura e a avaliação do Marco 2.11; não há página, piano roll ou transporte paralelo. A
+> validação manual deste marco também **não foi executada** neste ambiente físico; o roteiro está
+> no fim desta seção.
+
+### 15.1 Seleção e configuração do trecho
+
+O trecho praticado é uma janela temporal `[início, fim)` da referência, escolhida por uma das
+origens registradas em `practiceModel.ts`:
+
+- **Nota selecionada**: clique em uma nota do piano roll ou seleção pelo painel de diagnóstico
+  (o botão “Selecionar nota no piano roll” da avaliação musical) usa o intervalo da nota.
+- **Várias notas consecutivas**: `Shift+clique` em outra nota ou `Shift+setas` estende a partir
+  da âncora; o intervalo cobre as notas entre as duas pontas na ordem da referência.
+- **Seleção na grade**: o arraste temporal já existente no editor define o trecho. A seleção
+  continua compartilhada com a revisão da execução e com os diagnósticos.
+- **Ajuste manual**: os campos de início e fim aceitam segundos dentro da duração da referência;
+  um limite nunca cruza o outro e o trecho mínimo é 0,12 s.
+
+A configuração (`PracticeConfig`: limites, repetição e origem) é separada do estado da sessão.
+O trecho é convertido em `PlaybackExcerpt { start, end, repeat }` sem qualquer campo de
+velocidade ou de alteração de frequência.
+
+### 15.2 Ciclo de vida da sessão e liberação de recursos
+
+A prática estende `songSession.ts`, sem novo transporte:
+
+- `startPractice(excerpt)` inicia a reprodução limitada ao trecho e marca `practice = true`. O
+  microfone é opcional: sem ele a reprodução funciona e o painel apenas informa que falta captura.
+- Pausar e retomar pelo transporte existente preserva o modo de prática e o trecho; retomar usa o
+  mesmo relógio audível, compensação de latência e captura do Marco 2.8.
+- **Encerrar prática** (`endPractice`) para a reprodução, remove o trecho ativo, libera o
+  microfone e preserva a execução em memória e o trecho praticado para revisão e salvamento.
+- **Parar**, **seek** e troca de referência encerram o modo de prática; descartar, iniciar nova
+  execução ou limpar a execução limpam também os trechos praticados. Trocar de referência desmonta
+  a sessão e libera `AudioContext` e microfone como antes.
+- O estado da captura, a gravação e a liberação do microfone continuam os mesmos do Marco 2.10:
+  o áudio do microfone nunca é persistido.
+
+### 15.3 Repetição manual e automática
+
+- **Repetição manual**: “Reiniciar trecho”/“Praticar de novo” reinicia a passagem do início do
+  trecho.
+- **Repetição automática**: liga `source.loop`, `loopStart` e `loopEnd` no mesmo
+  `AudioBufferSourceNode`. Cada volta é uma passagem separada: `alignCapturePasses` particiona os
+  eventos por passagem e `take.breakPass()` impede ligar o fim de uma volta ao início da seguinte.
+  Os timestamps continuam no relógio da referência, sem misturar tentativas.
+- Alternar a repetição durante a prática reinicia o trecho com o novo modo, sem duplicar a
+  região associada.
+
+### 15.4 Sincronização e avaliação sob demanda
+
+A reprodução limitada e a repetição usam o mesmo relógio audível e a mesma compensação de
+latência já existentes; a captura não foi reimplementada. A avaliação do trecho e o feedback só
+rodam quando a seleção, o trecho ou a versão da execução mudam — nunca a cada avanço do playhead.
+O feedback reutiliza `evaluateExecutionRegion` de `musicalEvaluation.ts`, o mesmo núcleo do
+Marco 2.11, sem novo detector nem novo cálculo de notas.
+
+**Velocidade de reprodução não foi incluída.** `AudioBufferSourceNode.playbackRate` resampleia o
+áudio e desloca todas as frequências, o que tornaria a referência e a avaliação de afinação
+inconsistentes (e exigiria alterar frequências usadas na avaliação). O controle de velocidade
+foi omitido e a reprodução permanece em 1,0×.
+
+### 15.5 Associação execução ↔ trecho
+
+A persistência reaproveita `vocal_takes` do Marco 2.10 com a **migration 4**, que adiciona
+`practice_start_seconds` e `practice_end_seconds` (nulos, `início >= 0`, `fim > início`).
+`SCHEMA_VERSION` dos eventos permanece 1 porque o formato das passagens não mudou; takes antigos
+continuam válidos com os campos nulos.
+
+- Só há associação quando todos os trechos usados na execução são equivalentes (tolerância de
+  0,05 s nos dois limites); nesse caso o resumo lista “trecho m:ss – m:ss”.
+- Se a execução praticou dois trechos diferentes, ou cantou fora do trecho durante a captura, ela
+  é salva **sem** associação em vez de receber um rótulo falso.
+- Salvar continua sendo uma ação explícita; nada é salvo automaticamente. Reenvios usam o mesmo
+  `client_token` idempotente.
+- Abrir uma tentativa salva restaura o trecho associado no estado da sessão, sem iniciar prática
+  nem microfone.
+
+### 15.6 Feedback contextual
+
+O painel de prática mostra apenas o essencial do trecho atual, priorizando o diagnóstico da
+região:
+
+- cobertura de pitch e quantidade de notas com correspondência confiável;
+- desvio absoluto mediano, distribuição p10–p90, início mediano, duração mediana e estabilidade;
+- contagens de oitava, notas sem pitch e adicionais quando existem;
+- até três notas fora da tolerância como “pontos a observar”, com status e justificativa; o
+  restante fica no detalhe da revisão.
+
+Com dados insuficientes (sem notas de referência, cobertura de pitch < 50% ou nenhuma nota com
+correspondência confiável) o painel **não** dá diagnóstico definitivo e explica o motivo. Vibrato
+não é penalizado e nenhuma frequência é corrigida de oitava, seguindo o Marco 2.11. Não há nota,
+pontuação, percentual único ou ranking.
+
+### 15.7 Evolução por trecho equivalente
+
+`practiceEvolution.ts` considera apenas tentativas salvas cujo trecho persistido é equivalente ao
+trecho atual. Os detalhes são buscados sob demanda e avaliados na região exata do trecho, com o
+mesmo `evaluateExecutionRegion`. O painel mostra faixas descritivas (mínimo–máximo) de cobertura,
+desvio absoluto mediano, início, duração e estabilidade, além do total de oitavas, sem pitch e
+adicionais; cada tentativa aparece em ordem cronológica e continua listada mesmo com cobertura
+insuficiente, com o motivo explícito.
+
+Tentativas com cobertura insuficiente ficam fora do resumo agregado e o painel avisa que são
+necessárias ao menos duas tentativas com cobertura suficiente. A ordem cronológica não indica que
+a mais recente é melhor; não existe ranking, medalha ou escolha de melhor tentativa. A evolução
+também não recalcula nada a cada playhead e não compara trechos diferentes.
+
+### 15.8 Limitações conhecidas
+
+- Sem controle de velocidade, pela inviabilidade técnica de manter o pitch avaliado.
+- O feedback por nota depende de notas de referência analisadas e de captura com confiança.
+- A equivalência de trecho é aproximada pela tolerância de 0,05 s; diferenças maiores geram
+  grupos distintos.
+- A evolução usa apenas tentativas persistidas com trecho associado; execuções antigas ou com
+  trechos misturados não participam.
+- A validação manual física dos Marcos 2.9–2.12 permanece pendente.
+
+### 15.9 Testes automatizados
+
+- `frontend/tests/practice.test.mjs`: normalização de limites, seleção por notas consecutivas,
+  ajuste sem cruzar limites, trecho sem campo de velocidade, equivalência/associação (incluindo
+  trechos misturados), evolução apenas em trechos equivalentes, cobertura insuficiente e ausência
+  de ranking/pontuação.
+- `frontend/tests/songTransport.test.mjs`: reprodução limitada ao trecho, retomada em prática,
+  repetição automática com `loop` e passagens separadas, múltiplos trechos sem fusão, encerramento
+  da prática, limpeza da associação ao gravar fora do trecho e revisão de take salvo.
+- `frontend/tests/takeHistory.test.mjs`: contrato de passagens/trecho e resumo do histórico.
+- `backend/tests/test_vocal_takes.py`: migration 4 legada, validação do trecho, persistência,
+  leitura, listagem e API.
+
+### 15.10 Verificação manual do Marco 2.12
+
+> **Não executada neste ambiente.** Exige microfone e fones físicos e o arquivo local
+> `test/Radiohead - Creep (Vocals Only).wav`. O marco permanece **implementado, mas não declarado
+> concluído** até a execução deste roteiro com os 13 cenários abaixo.
+
+Pré-requisitos: backend e frontend em execução, referência importada de
+`test/Radiohead - Creep (Vocals Only).wav` com notas de referência, microfone e fones conectados.
+
+1. **Nota**: clique em uma nota do piano roll; confirme o painel **Prática por trecho** com os
+   limites da nota, origem “nota selecionada” e o trecho destacado na grade.
+2. **Notas consecutivas**: use `Shift+clique` e `Shift+setas`; confirme que o trecho cobre as
+   notas entre as duas pontas e mostra a origem “notas consecutivas”.
+3. **Região manual**: arraste sobre a grade e ajuste início/fim; confirme que os limites não se
+   cruzam, respeitam a música e mostram a origem correspondente.
+4. **Diagnóstico**: cante e revise um trecho, selecione uma nota no painel de avaliação e confirme
+   que a prática passa a usar o intervalo dessa nota; selecione uma região e confirme o uso da
+   seleção existente.
+5. **Iniciar prática**: clique em **Iniciar prática** com o microfone desligado e depois ligado;
+   confirme reprodução limitada ao trecho, mesmo piano roll, mesmo playhead e microfone
+   opcional. A velocidade permanece 1,0×.
+6. **Pausa, retomada e reinício**: pause, retome e use **Reiniciar trecho**; confirme que o trecho
+   e o modo de prática são preservados e a captura continua sincronizada.
+7. **Repetição automática**: marque **Repetir automaticamente**, cante duas voltas e confirme que
+   cada passagem é separada, que a trajetória não liga fim ao início e que os timestamps não se
+   misturam.
+8. **Encerrar prática**: use **Encerrar prática**; confirme que o áudio para, o microfone é
+   liberado, o trecho ativo some e a execução permanece em memória para revisão/salvamento.
+9. **Salvar tentativa**: salve a tentativa e confirme que o histórico mostra o trecho associado,
+   que nada foi salvo automaticamente e que as tentativas anteriores não foram sobrescritas.
+10. **Feedback contextual**: cante com cobertura suficiente e outra vez com cobertura baixa;
+    confirme resumo objetivo, até três pontos a observar, aviso de dados insuficientes quando for
+    o caso, vibrato não penalizado e nenhuma oitava corrigida.
+11. **Evolução no trecho**: salve ao menos duas tentativas no mesmo trecho e abra **Evolução neste
+    trecho**; confirme faixas descritivas, cobertura insuficiente sinalizada, ordem cronológica e
+    ausência de ranking, medalha, pontuação, percentual único ou “melhor tentativa”.
+12. **Trechos misturados e troca de referência**: pratique dois trechos diferentes na mesma
+    execução e confirme o aviso de que não haverá associação; troque de referência e confirme que
+    prática, repetição, microfone e recursos de áudio foram encerrados e limpos.
+13. **Falhas e limites**: pare o backend e confirme os estados de falha ao carregar evolução e ao
+    salvar; confirme que o áudio do microfone não aparece em `backend/data`, que o controle de
+    velocidade está ausente e documentado e que `test/Radiohead - Creep (Vocals Only).wav` não foi
+    versionado.

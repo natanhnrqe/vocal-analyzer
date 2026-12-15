@@ -208,6 +208,39 @@ def test_take_rejects_out_of_order_events_and_invalid_gaps() -> None:
         TakeGap(start_seconds=0.5, end_seconds=0.5)
 
 
+def test_take_practice_range_must_be_complete_and_ordered() -> None:
+    with pytest.raises(TakeValidationError):
+        VocalTake(
+            reference_id="track-1",
+            passes=make_passes(),
+            name="Só início",
+            practice_start_seconds=1.0,
+        )
+    with pytest.raises(TakeValidationError):
+        VocalTake(
+            reference_id="track-1",
+            passes=make_passes(),
+            name="Só fim",
+            practice_end_seconds=2.0,
+        )
+    with pytest.raises(TakeValidationError):
+        VocalTake(
+            reference_id="track-1",
+            passes=make_passes(),
+            name="Invertido",
+            practice_start_seconds=2.0,
+            practice_end_seconds=1.0,
+        )
+    valid = VocalTake(
+        reference_id="track-1",
+        passes=make_passes(),
+        name="Trecho",
+        practice_start_seconds=1.0,
+        practice_end_seconds=2.0,
+    )
+    assert (valid.practice_start_seconds, valid.practice_end_seconds) == (1.0, 2.0)
+
+
 def test_default_name_uses_utc_timestamp() -> None:
     moment = datetime(2026, 12, 14, 15, 4, tzinfo=UTC)
     assert default_take_name(moment) == "Execução 2026-12-14 15:04 UTC"
@@ -226,6 +259,8 @@ def test_repository_round_trips_without_rounding(tmp_path: Path) -> None:
         created_at=datetime(2026, 12, 14, 10, 0, tzinfo=UTC),
         id="take-1",
         client_token="token-1",
+        practice_start_seconds=1.5,
+        practice_end_seconds=2.25,
     )
     assert takes.create(take) is take
 
@@ -237,6 +272,9 @@ def test_repository_round_trips_without_rounding(tmp_path: Path) -> None:
     assert loaded.voiced_sample_count == 2
     assert loaded.gap_count == 1
     assert loaded.duration_seconds == pytest.approx(1.25)
+    assert loaded.practice_start_seconds == pytest.approx(1.5)
+    assert loaded.practice_end_seconds == pytest.approx(2.25)
+    assert loaded.summary().practice_end_seconds == pytest.approx(2.25)
     first = loaded.passes[0].events[0]
     assert isinstance(first, TakeObservation)
     assert first.raw_hz == 440.0
@@ -450,10 +488,107 @@ def test_migration_upgrades_existing_database_without_touching_references(
             int(row["version"])
             for row in connection.execute("SELECT version FROM schema_migrations")
         ]
-        assert versions == [1, 2, 3]
+        assert versions == [1, 2, 3, 4]
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(vocal_takes)").fetchall()
+        }
+        assert {"practice_start_seconds", "practice_end_seconds"} <= columns
         assert connection.execute("SELECT COUNT(*) FROM reference_tracks").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM reference_audio").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM vocal_takes").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_migration_4_keeps_existing_takes_without_practice_range(tmp_path: Path) -> None:
+    database = tmp_path / "legacy-takes.sqlite3"
+    connection = connect_database(database)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )
+            """
+        )
+        for migration in MIGRATIONS[:3]:
+            for statement in migration.sql.split(";"):
+                sql = statement.strip()
+                if sql:
+                    connection.execute(sql)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)",
+                (
+                    migration.version,
+                    migration.description,
+                    datetime(2026, 12, 1, tzinfo=UTC).isoformat(),
+                ),
+            )
+        connection.execute(
+            """
+            INSERT INTO reference_tracks (
+                id, title, artist, bpm, key_signature, time_signature,
+                processing_status, data_source, schema_version, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "legacy-track",
+                "Antiga",
+                None,
+                None,
+                None,
+                None,
+                "completed",
+                "manual",
+                1,
+                datetime(2026, 12, 1, tzinfo=UTC).isoformat(),
+                datetime(2026, 12, 1, tzinfo=UTC).isoformat(),
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO vocal_takes (
+                id, reference_id, name, schema_version, client_token, duration_seconds,
+                pass_count, sample_count, voiced_sample_count, gap_count, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "legacy-take",
+                "legacy-track",
+                "Sem trecho",
+                1,
+                None,
+                1.0,
+                1,
+                1,
+                1,
+                0,
+                datetime(2026, 12, 1, tzinfo=UTC).isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO vocal_take_passes (take_id, position) VALUES (?, ?)",
+            ("legacy-take", 0),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    initialize_database(database)
+
+    connection = connect_database(database)
+    try:
+        row = connection.execute(
+            """
+            SELECT practice_start_seconds, practice_end_seconds
+            FROM vocal_takes WHERE id = 'legacy-take'
+            """
+        ).fetchone()
+        assert row is not None
+        assert row["practice_start_seconds"] is None
+        assert row["practice_end_seconds"] is None
     finally:
         connection.close()
 
@@ -491,6 +626,36 @@ def test_api_saves_lists_opens_and_deletes(client: TestClient) -> None:
     assert client.get(take_url(reference_id, detail["id"])).status_code == 404
     assert client.get(take_url(reference_id)).json()["total"] == 0
     assert client.get(f"{ENDPOINT}/{reference_id}").status_code == 200
+
+
+def test_api_persists_practiced_excerpt_in_list_and_detail(client: TestClient) -> None:
+    reference_id = create_reference(client)
+    payload = make_take_payload(practice_start_seconds=12.5, practice_end_seconds=14.75)
+    saved = client.post(take_url(reference_id), json=payload)
+    assert saved.status_code == 201
+    detail = saved.json()
+    assert detail["practice_start_seconds"] == pytest.approx(12.5)
+    assert detail["practice_end_seconds"] == pytest.approx(14.75)
+
+    listing = client.get(take_url(reference_id)).json()
+    item = listing["items"][0]
+    assert item["practice_start_seconds"] == pytest.approx(12.5)
+    assert item["practice_end_seconds"] == pytest.approx(14.75)
+
+    opened = client.get(take_url(reference_id, detail["id"])).json()
+    assert opened["practice_start_seconds"] == pytest.approx(12.5)
+    assert opened["practice_end_seconds"] == pytest.approx(14.75)
+
+
+def test_api_rejects_incomplete_practice_range_without_persisting(client: TestClient) -> None:
+    reference_id = create_reference(client)
+    response = client.post(
+        take_url(reference_id),
+        json=make_take_payload(practice_start_seconds=12.5),
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_take"
+    assert client.get(take_url(reference_id)).json()["total"] == 0
 
 
 def test_api_empty_name_falls_back_to_timestamp(client: TestClient) -> None:

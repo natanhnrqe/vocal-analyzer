@@ -373,3 +373,107 @@ test('the detector timestamps are on the same reference scale at 44.1 and 48 kHz
   }
   closeTo(alignedTimes[0], alignedTimes[1], 0.012)
 })
+
+test('practice limits playback to the excerpt, resumes in practice and preserves its range', async () => {
+  const h = setup()
+  const mic = h.prepareMicrophone()
+  await h.session.startPractice({ start: 30, end: 31.5, repeat: false })
+  assert.equal(h.sources[0].offset, 30)
+  assert.equal(h.sources[0].loop, undefined)
+  assert.equal(h.snapshot().practice, true)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31.5 }])
+  assert.equal(mic.paused, false)
+
+  h.emit(30.2, 392)
+  h.cue(30.4)
+  h.session.pause()
+  assert.equal(h.snapshot().practice, true)
+  await h.session.play()
+  closeTo(h.sources[1].offset, 30.4)
+  assert.equal(h.snapshot().practice, true)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31.5 }])
+
+  h.session.finishCapture()
+  assert.equal(h.snapshot().practice, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31.5 }])
+  assert.equal(mic.stopped, true)
+  assert.equal(h.snapshot().reviewing, true)
+})
+
+test('automatic practice repetition loops the same excerpt and separates each pass', async () => {
+  const h = setup()
+  h.prepareMicrophone()
+  await h.session.startPractice({ start: 30, end: 31, repeat: true })
+  const source = h.sources[0]
+  assert.equal(source.loop, true)
+  assert.equal(source.loopStart, 30)
+  assert.equal(source.loopEnd, 31)
+
+  h.emit(30.2, 392)
+  h.cue(30.9)
+  h.emit(31.05, 440)
+  h.cue(31.1)
+  assert.equal(h.session.take.passRanges().length, 2)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31 }])
+
+  await h.session.startPractice({ start: 30, end: 31, repeat: true })
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31 }])
+})
+
+test('practicing more than one region keeps each range without merging them', async () => {
+  const h = setup()
+  await h.session.startPractice({ start: 10, end: 11, repeat: false })
+  h.session.finishCapture()
+  await h.session.startPractice({ start: 20, end: 21, repeat: false })
+  assert.deepEqual(h.snapshot().practiceRanges, [
+    { startSeconds: 10, endSeconds: 11 },
+    { startSeconds: 20, endSeconds: 21 },
+  ])
+  h.session.seek(40)
+  assert.equal(h.snapshot().practice, false)
+  await h.session.play()
+  assert.equal(h.snapshot().excerpt, null)
+  assert.equal(h.snapshot().practice, false)
+  closeTo(h.sources.at(-1).offset, 40)
+})
+
+test('ending practice clears the excerpt but keeps the practiced range for saving', async () => {
+  const h = setup()
+  const mic = h.prepareMicrophone()
+  await h.session.startPractice({ start: 30, end: 31, repeat: true })
+  assert.equal(h.snapshot().excerpt?.repeat, true)
+
+  h.session.endPractice()
+  assert.equal(h.snapshot().excerpt, null)
+  assert.equal(h.snapshot().practice, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31 }])
+  assert.equal(mic.stopped, true)
+  assert.equal(h.snapshot().reviewing, false)
+})
+
+test('recording outside the practiced region clears the association', async () => {
+  const h = setup()
+  h.prepareMicrophone()
+  await h.session.startPractice({ start: 30, end: 31, repeat: false })
+  h.session.pause()
+  h.session.seek(50)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 30, endSeconds: 31 }])
+
+  await h.session.play()
+  assert.equal(h.snapshot().practice, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [])
+})
+
+test('reviewing a saved take keeps its practiced range without replaying it', async () => {
+  const h = setup()
+  h.session.loadTake([], { startSeconds: 12, endSeconds: 14 })
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 12, endSeconds: 14 }])
+  assert.equal(h.snapshot().practice, false)
+  assert.equal(h.snapshot().excerpt, null)
+
+  h.session.seek(20)
+  await h.session.play()
+  assert.equal(h.snapshot().practice, false)
+  assert.deepEqual(h.snapshot().practiceRanges, [{ startSeconds: 12, endSeconds: 14 }])
+  assert.equal(h.snapshot().excerpt, null)
+})

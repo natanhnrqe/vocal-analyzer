@@ -54,6 +54,8 @@ function detail(id, name, passes) {
     voiced_sample_count: 0,
     gap_count: 0,
     schema_version: 1,
+    practice_start_seconds: null,
+    practice_end_seconds: null,
     passes,
   }
 }
@@ -164,6 +166,8 @@ test('resume a execução sem carregar amostras e sem corrigir oitava', () => {
     voiced_sample_count: 0,
     gap_count: 0,
     schema_version: 1,
+    practice_start_seconds: null,
+    practice_end_seconds: null,
   })
 })
 
@@ -179,6 +183,8 @@ test('formata resumo, adiciona, remove e limita a comparação a duas execuçõe
     voiced_sample_count: 5,
     gap_count: 1,
     schema_version: 1,
+    practice_start_seconds: null,
+    practice_end_seconds: null,
   }
   assert.equal(
     formatTakeSummary(summary),

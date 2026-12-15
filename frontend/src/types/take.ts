@@ -35,6 +35,8 @@ export interface VocalTakeSummary {
   voiced_sample_count: number
   gap_count: number
   schema_version: number
+  practice_start_seconds: number | null
+  practice_end_seconds: number | null
 }
 
 export interface VocalTakeDetail extends VocalTakeSummary {
@@ -50,5 +52,7 @@ export interface VocalTakeCreate {
   name?: string | null
   client_token?: string | null
   schema_version?: number
+  practice_start_seconds?: number | null
+  practice_end_seconds?: number | null
   passes: VocalTakePass[]
 }

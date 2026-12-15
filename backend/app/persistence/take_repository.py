@@ -27,7 +27,8 @@ from app.takes.models import (
 _TAKE_SELECT = """
     SELECT
         id, reference_id, name, schema_version, client_token, duration_seconds,
-        pass_count, sample_count, voiced_sample_count, gap_count, created_at
+        pass_count, sample_count, voiced_sample_count, gap_count, created_at,
+        practice_start_seconds, practice_end_seconds
     FROM vocal_takes
 """
 
@@ -108,8 +109,9 @@ class SqliteTakeRepository:
                 INSERT INTO vocal_takes (
                     id, reference_id, name, schema_version, client_token,
                     duration_seconds, pass_count, sample_count,
-                    voiced_sample_count, gap_count, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    voiced_sample_count, gap_count, created_at,
+                    practice_start_seconds, practice_end_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(reference_id, client_token) DO NOTHING
                 """,
                 (
@@ -124,6 +126,8 @@ class SqliteTakeRepository:
                     take.voiced_sample_count,
                     take.gap_count,
                     take.created_at.isoformat(),
+                    take.practice_start_seconds,
+                    take.practice_end_seconds,
                 ),
             )
             if cursor.rowcount == 0:
@@ -245,6 +249,8 @@ class SqliteTakeRepository:
             client_token=row["client_token"],
             schema_version=row["schema_version"],
             created_at=datetime.fromisoformat(row["created_at"]),
+            practice_start_seconds=row["practice_start_seconds"],
+            practice_end_seconds=row["practice_end_seconds"],
             passes=tuple(
                 TakePass(events=tuple(events_by_pass[position]))
                 for position in sorted(events_by_pass)
@@ -280,4 +286,6 @@ class SqliteTakeRepository:
             voiced_sample_count=row["voiced_sample_count"],
             gap_count=row["gap_count"],
             schema_version=row["schema_version"],
+            practice_start_seconds=row["practice_start_seconds"],
+            practice_end_seconds=row["practice_end_seconds"],
         )

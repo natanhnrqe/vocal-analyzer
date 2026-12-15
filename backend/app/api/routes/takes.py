@@ -72,6 +72,8 @@ async def create_take(
             name=payload.name,
             client_token=payload.client_token,
             schema_version=payload.schema_version,
+            practice_start_seconds=payload.practice_start_seconds,
+            practice_end_seconds=payload.practice_end_seconds,
         )
     except TakeError as error:
         raise _to_app_error(error) from error

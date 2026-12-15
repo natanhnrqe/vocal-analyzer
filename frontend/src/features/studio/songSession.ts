@@ -2,6 +2,7 @@ import type { openLiveCapture } from '../../audio/live/capture.ts'
 import type { LiveEvent } from '../../audio/live/protocol.ts'
 import { errorMessage } from '../../utils/errors.ts'
 import { clamp } from '../library/pianoRollModel.ts'
+import { samePracticeRegion, type PracticeRegion } from './practiceModel.ts'
 import {
   alignCapturePasses,
   heardContextTime,
@@ -33,6 +34,10 @@ interface SessionState {
   reviewing: boolean
   /** Identifica a execução atual; muda ao descartar ou iniciar outra. */
   takeId: number
+  /** A reprodução atual foi iniciada como prática de um trecho. */
+  practice: boolean
+  /** Trechos praticados na execução atual, sem repetições equivalentes. */
+  practiceRanges: PracticeRegion[]
 }
 
 interface Run extends PlaybackInterval {
@@ -91,6 +96,8 @@ export function createSongSession(options: SessionOptions) {
     draining: false,
     reviewing: false,
     takeId: 0,
+    practice: false,
+    practiceRanges: [],
   }
 
   let context: AudioContext | null = null
@@ -113,6 +120,15 @@ export function createSongSession(options: SessionOptions) {
       return
     state = { ...state, ...changes }
     for (const listener of listeners) listener()
+  }
+
+  function clearPractice() {
+    return { practice: false as const, practiceRanges: [] as PracticeRegion[] }
+  }
+
+  function rangeAfterPractice(ranges: readonly PracticeRegion[], excerpt: PlaybackExcerpt) {
+    const range = { startSeconds: excerpt.start, endSeconds: excerpt.end }
+    return ranges.some((item) => samePracticeRegion(item, range)) ? [...ranges] : [...ranges, range]
   }
 
   function heardAt(current: Run, time: number) {
@@ -237,6 +253,7 @@ export function createSongSession(options: SessionOptions) {
     buffer: AudioBuffer,
     offset: number,
     excerpt: PlaybackExcerpt | null,
+    practiceMode = false,
   ) {
     const duration = playbackDuration(buffer.duration, options.trackDuration)
     const source = audio.createBufferSource()
@@ -284,7 +301,23 @@ export function createSongSession(options: SessionOptions) {
     run = next
     lastPositionUpdate = lastTakeUpdate = -Infinity
     armCapture(next)
-    publish({ duration, position: offset, excerpt, phase: 'playing', draining: false })
+    const practicing = practiceMode && excerpt !== null
+    // Cantar fora do trecho durante a captura mistura material novo à execução,
+    // então a associação deixa de valer em vez de rotular o take inteiro.
+    const practiceRanges = practicing
+      ? rangeAfterPractice(state.practiceRanges, excerpt)
+      : practiceMode || capture === null
+        ? state.practiceRanges
+        : []
+    publish({
+      duration,
+      position: offset,
+      excerpt,
+      phase: 'playing',
+      draining: false,
+      practice: practicing,
+      practiceRanges,
+    })
   }
 
   function finishRun(current: Run) {
@@ -341,7 +374,10 @@ export function createSongSession(options: SessionOptions) {
     publish(changes)
   }
 
-  async function play(requestedExcerpt?: PlaybackExcerpt) {
+  async function requestPlayback(
+    requestedExcerpt: PlaybackExcerpt | undefined,
+    practiceMode: boolean,
+  ) {
     if (scrub || (!requestedExcerpt && state.phase === 'playing')) return
     stopPlayback()
     const command = { controller: new AbortController(), requested: requestedExcerpt ?? null }
@@ -390,7 +426,7 @@ export function createSongSession(options: SessionOptions) {
             : 0
       pending = null
       try {
-        startRun(audio, decoded, offset, excerpt)
+        startRun(audio, decoded, offset, excerpt, practiceMode)
       } catch (failure) {
         publish({ playbackError: errorMessage(failure), phase: 'paused' })
       }
@@ -401,11 +437,20 @@ export function createSongSession(options: SessionOptions) {
     }
   }
 
+  function play(requestedExcerpt?: PlaybackExcerpt) {
+    return requestPlayback(requestedExcerpt, !requestedExcerpt && state.practice)
+  }
+
+  /** Inicia ou reinicia a reprodução limitada ao trecho, em modo de prática. */
+  function startPractice(excerpt: PlaybackExcerpt) {
+    return requestPlayback(excerpt, true)
+  }
+
   function seek(seconds: number) {
     const position = clamp(seconds, 0, state.duration)
     if (pending) {
       pending.requested = null
-      publish({ position, excerpt: null })
+      publish({ position, excerpt: null, practice: false })
       return
     }
     const resume = state.phase === 'playing'
@@ -417,6 +462,7 @@ export function createSongSession(options: SessionOptions) {
       previewPosition: null,
       draining: false,
       takeVersion: take.version(),
+      practice: false,
       phase: resume || state.phase === 'ended' ? 'paused' : state.phase,
     })
     if (resume && position < state.duration) void play()
@@ -450,6 +496,7 @@ export function createSongSession(options: SessionOptions) {
       previewPosition: null,
       position,
       excerpt: cancel ? state.excerpt : null,
+      practice: cancel ? state.practice : false,
       phase: saved.resume || saved.phase === 'ended' ? 'paused' : saved.phase,
     })
     if (saved.resume && position < state.duration) void play()
@@ -470,6 +517,7 @@ export function createSongSession(options: SessionOptions) {
       playbackError: '',
       takeVersion: take.version(),
       reviewing: !take.isEmpty(),
+      practice: false,
     })
   }
 
@@ -487,12 +535,38 @@ export function createSongSession(options: SessionOptions) {
       draining: false,
       takeVersion: take.version(),
       reviewing: !take.isEmpty(),
+      practice: false,
+    })
+  }
+
+  /** Encerra a prática do trecho, mantendo a execução para revisão e salvamento. */
+  function endPractice() {
+    const position = currentPosition()
+    stopPlayback()
+    disconnectMicrophone()
+    scrub = null
+    publish({
+      position,
+      previewPosition: null,
+      excerpt: null,
+      phase: 'paused',
+      microphone: 'off',
+      microphoneError: '',
+      draining: false,
+      takeVersion: take.version(),
+      reviewing: !take.isEmpty(),
+      practice: false,
     })
   }
 
   function discardTake() {
     take.clear()
-    publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
+    publish({
+      reviewing: false,
+      takeVersion: take.version(),
+      takeId: state.takeId + 1,
+      ...clearPractice(),
+    })
   }
 
   function openMicrophone() {
@@ -563,7 +637,12 @@ export function createSongSession(options: SessionOptions) {
     }
     if (state.reviewing) {
       take.clear()
-      publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
+      publish({
+        reviewing: false,
+        takeVersion: take.version(),
+        takeId: state.takeId + 1,
+        ...clearPractice(),
+      })
     }
     openMicrophone()
   }
@@ -575,12 +654,16 @@ export function createSongSession(options: SessionOptions) {
       microphoneError: '',
       takeVersion: take.version(),
       takeId: state.takeId + 1,
+      ...clearPractice(),
     })
     if (!capture) openMicrophone()
   }
 
   /** Abre uma execução salva em modo de revisão, sem ativar o microfone. */
-  function loadTake(passes: readonly (readonly LiveEvent[])[]) {
+  function loadTake(
+    passes: readonly (readonly LiveEvent[])[],
+    practiceRange: PracticeRegion | null = null,
+  ) {
     stopPlayback()
     disconnectMicrophone()
     scrub = null
@@ -596,6 +679,8 @@ export function createSongSession(options: SessionOptions) {
       draining: false,
       takeVersion: take.version(),
       reviewing: !take.isEmpty(),
+      practice: false,
+      practiceRanges: practiceRange ? [practiceRange] : [],
     })
   }
 
@@ -611,6 +696,7 @@ export function createSongSession(options: SessionOptions) {
     advance,
     handleHidden,
     play,
+    startPractice,
     pause,
     seek,
     beginScrub,
@@ -619,6 +705,7 @@ export function createSongSession(options: SessionOptions) {
     stop,
     toggleMicrophone,
     finishCapture,
+    endPractice,
     discardTake,
     startNewTake,
     loadTake,
@@ -629,7 +716,12 @@ export function createSongSession(options: SessionOptions) {
     },
     clearTake() {
       take.clear()
-      publish({ reviewing: false, takeVersion: take.version(), takeId: state.takeId + 1 })
+      publish({
+        reviewing: false,
+        takeVersion: take.version(),
+        takeId: state.takeId + 1,
+        ...clearPractice(),
+      })
     },
     dispose() {
       stopPlayback()

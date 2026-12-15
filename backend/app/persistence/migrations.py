@@ -178,6 +178,25 @@ MIGRATIONS: tuple[Migration, ...] = (
             ON vocal_take_events(take_id, pass_position, position);
         """,
     ),
+    Migration(
+        version=4,
+        description="trecho praticado associado às execuções vocais",
+        sql="""
+        ALTER TABLE vocal_takes
+            ADD COLUMN practice_start_seconds REAL
+            CHECK (practice_start_seconds IS NULL OR practice_start_seconds >= 0);
+
+        ALTER TABLE vocal_takes
+            ADD COLUMN practice_end_seconds REAL
+            CHECK (
+                practice_end_seconds IS NULL
+                OR (
+                    practice_start_seconds IS NOT NULL
+                    AND practice_end_seconds > practice_start_seconds
+                )
+            );
+        """,
+    ),
 )
 
 

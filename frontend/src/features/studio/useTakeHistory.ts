@@ -15,6 +15,8 @@ export interface SaveTakeInput {
   name: string
   passes: VocalTakePass[]
   clientToken: string
+  practiceStartSeconds?: number | null
+  practiceEndSeconds?: number | null
 }
 
 /**
@@ -75,6 +77,8 @@ export function useTakeHistory(referenceId: string) {
         const detail = await createReferenceTake(referenceId, {
           name: input.name.trim() || null,
           client_token: input.clientToken,
+          practice_start_seconds: input.practiceStartSeconds ?? null,
+          practice_end_seconds: input.practiceEndSeconds ?? null,
           passes: input.passes,
         })
         setTakes((current) => addTakeSummary(current, detail))

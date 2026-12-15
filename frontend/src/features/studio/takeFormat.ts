@@ -1,5 +1,7 @@
 import type { VocalTakeDetail, VocalTakeSummary } from '../../types/take.ts'
 import { formatDuration } from '../library/referenceFormat.ts'
+import { practiceRangeOf } from './practiceModel.ts'
+import { formatStudioTime } from './studioRollCanvas.ts'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short',
@@ -21,6 +23,12 @@ export function formatTakeSummary(take: VocalTakeSummary): string {
   if (take.gap_count > 0) {
     parts.push(take.gap_count === 1 ? '1 lacuna' : `${take.gap_count} lacunas`)
   }
+  const practice = practiceRangeOf(take)
+  if (practice) {
+    parts.push(
+      `trecho ${formatStudioTime(practice.startSeconds, true)} – ${formatStudioTime(practice.endSeconds, true)}`,
+    )
+  }
   return parts.join(' · ')
 }
 
@@ -39,6 +47,8 @@ export function addTakeSummary(
     voiced_sample_count: detail.voiced_sample_count,
     gap_count: detail.gap_count,
     schema_version: detail.schema_version,
+    practice_start_seconds: detail.practice_start_seconds,
+    practice_end_seconds: detail.practice_end_seconds,
   }
   return [summary, ...takes.filter((take) => take.id !== detail.id)]
 }

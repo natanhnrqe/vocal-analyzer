@@ -12,8 +12,8 @@ import {
   type PianoRollNote,
   type PianoRollPitchSegment,
   type PitchStroke,
-} from '../library/pianoRollModel'
-import type { BlobPoint, EditorNoteShape } from '../library/referenceBlobs'
+} from '../library/pianoRollModel.ts'
+import type { BlobPoint, EditorNoteShape } from '../library/referenceBlobs.ts'
 
 const LIBRARY_GRID = {
   ruler: '#eeebe6',

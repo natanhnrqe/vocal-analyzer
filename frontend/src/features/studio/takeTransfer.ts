@@ -77,5 +77,7 @@ export function takeSummaryOf(detail: VocalTakeDetail): VocalTakeSummary {
     voiced_sample_count: detail.voiced_sample_count,
     gap_count: detail.gap_count,
     schema_version: detail.schema_version,
+    practice_start_seconds: detail.practice_start_seconds,
+    practice_end_seconds: detail.practice_end_seconds,
   }
 }

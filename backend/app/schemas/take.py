@@ -73,6 +73,8 @@ class VocalTakeCreate(BaseModel):
     name: str | None = Field(default=None, max_length=MAX_TAKE_NAME_LENGTH)
     client_token: str | None = Field(default=None, max_length=MAX_CLIENT_TOKEN_LENGTH)
     schema_version: int = Field(default=SCHEMA_VERSION, ge=1)
+    practice_start_seconds: float | None = Field(default=None, ge=0, le=MAX_TAKE_SECONDS)
+    practice_end_seconds: float | None = Field(default=None, gt=0, le=MAX_TAKE_SECONDS)
     passes: list[TakePassModel] = Field(min_length=1, max_length=MAX_TAKE_PASSES)
 
     def to_domain_passes(self) -> tuple[TakePass, ...]:
@@ -112,6 +114,8 @@ class VocalTakeSummaryModel(BaseModel):
     voiced_sample_count: int
     gap_count: int
     schema_version: int
+    practice_start_seconds: float | None = None
+    practice_end_seconds: float | None = None
 
     @classmethod
     def from_domain(cls, summary: VocalTakeSummary) -> VocalTakeSummaryModel:
@@ -126,6 +130,8 @@ class VocalTakeSummaryModel(BaseModel):
             voiced_sample_count=summary.voiced_sample_count,
             gap_count=summary.gap_count,
             schema_version=summary.schema_version,
+            practice_start_seconds=summary.practice_start_seconds,
+            practice_end_seconds=summary.practice_end_seconds,
         )
 
 

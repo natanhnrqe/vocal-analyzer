@@ -53,6 +53,8 @@ class VocalTakeService:
         name: str | None = None,
         client_token: str | None = None,
         schema_version: int = SCHEMA_VERSION,
+        practice_start_seconds: float | None = None,
+        practice_end_seconds: float | None = None,
     ) -> VocalTake:
         """Valida e persiste a execução inteira; reenvios são idempotentes."""
         self._require_reference(reference_id)
@@ -65,6 +67,8 @@ class VocalTakeService:
             created_at=created_at,
             schema_version=schema_version,
             client_token=client_token,
+            practice_start_seconds=practice_start_seconds,
+            practice_end_seconds=practice_end_seconds,
         )
         saved = self._repository.create(take)
         if saved is None:

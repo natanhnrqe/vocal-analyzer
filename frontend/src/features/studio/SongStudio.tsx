@@ -4,6 +4,7 @@ import {
   extractReferencePitchTrajectory,
   getReference,
   getReferencePitchTrajectory,
+  getReferenceTake,
   referenceAudioUrl,
   type ReferenceVocalSource,
 } from '../../services/api/references'
@@ -21,6 +22,12 @@ import { ReferenceVocalForm } from './ReferenceVocalForm'
 import { StudioIcon } from './StudioIcon'
 import { StudioRoll } from './StudioRoll'
 import { TakeHistory } from './TakeHistory'
+import {
+  buildPracticeEvolution,
+  equivalentPracticeTakes,
+  type PracticeEvolution,
+} from './practiceEvolution'
+import { practiceRangeOf, singlePracticeRange, type PracticeRegion } from './practiceModel'
 import { buildComparisonTakes, type ComparisonTake } from './takeComparisonModel'
 import { formatStudioTime } from './studioRollCanvas'
 import { livePassesToTake, takePassesToLive } from './takeTransfer'
@@ -260,6 +267,10 @@ function SongSession({
   const [loadedTakeId, setLoadedTakeId] = useState<string | null>(null)
   const [savedTakeVersion, setSavedTakeVersion] = useState<number | null>(null)
   const [comparison, setComparison] = useState<ComparisonTake[] | null>(null)
+  const [evolution, setEvolution] = useState<PracticeEvolution | null>(null)
+  const [evolutionLoading, setEvolutionLoading] = useState(false)
+  const [evolutionError, setEvolutionError] = useState('')
+  const evolutionRequest = useRef(0)
   const clientToken = useRef<string | null>(null)
   const [settings, setSettings] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -315,10 +326,13 @@ function SongSession({
     const version = session.takeVersion
     const token = clientToken.current ?? createClientToken()
     clientToken.current = token
+    const range = singlePracticeRange(session.practiceRanges)
     const detail = await history.save({
       name,
       passes: livePassesToTake(session.take.snapshot()),
       clientToken: token,
+      practiceStartSeconds: range?.startSeconds ?? null,
+      practiceEndSeconds: range?.endSeconds ?? null,
     })
     if (!detail) return false
     setSavedTakeVersion(version)
@@ -329,11 +343,38 @@ function SongSession({
   async function openTake(takeId: string) {
     const detail = await history.open(takeId)
     if (!detail) return
-    session.loadTake(takePassesToLive(detail))
+    session.loadTake(takePassesToLive(detail), practiceRangeOf(detail))
     setLoadedTakeId(detail.id)
     setSavedTakeVersion(session.take.version())
     setComparison(null)
+    closeEvolution()
     history.resetSaveStatus()
+  }
+
+  async function loadEvolution(region: PracticeRegion) {
+    const request = ++evolutionRequest.current
+    setEvolutionLoading(true)
+    setEvolutionError('')
+    setEvolution(null)
+    try {
+      const matching = equivalentPracticeTakes(history.takes, region)
+      const details = await Promise.all(
+        matching.map((take) => getReferenceTake(detail.id, take.id)),
+      )
+      if (request !== evolutionRequest.current) return
+      setEvolution(buildPracticeEvolution(details, guideNotes, region, { bpm: detail.bpm }))
+    } catch (failure) {
+      if (request === evolutionRequest.current) setEvolutionError(errorMessage(failure))
+    } finally {
+      if (request === evolutionRequest.current) setEvolutionLoading(false)
+    }
+  }
+
+  function closeEvolution() {
+    evolutionRequest.current++
+    setEvolution(null)
+    setEvolutionError('')
+    setEvolutionLoading(false)
   }
 
   async function deleteTake(takeId: string) {
@@ -435,6 +476,15 @@ function SongSession({
         </div>
       </div>
 
+      {session.practice && session.excerpt && (
+        <p className="studio-message studio-practice-status" role="status">
+          Praticando {formatStudioTime(session.excerpt.start, true)} –{' '}
+          {formatStudioTime(session.excerpt.end, true)} ·{' '}
+          {session.excerpt.repeat ? 'repetição automática' : 'uma passagem'}. Use pausar/retomar no
+          transporte e encerre no painel de prática.
+        </p>
+      )}
+
       {reviewing && (
         <p className="studio-message studio-review-status" role="status">
           Execução finalizada e preservada apenas em memória. Navegue pelo piano roll e arraste
@@ -498,6 +548,14 @@ function SongSession({
         bpm={detail.bpm}
         comparison={comparison ?? []}
         onEndComparison={() => setComparison(null)}
+        practice={{
+          takes: history.takes,
+          evolution,
+          evolutionLoading,
+          evolutionError,
+          onLoadEvolution: (region) => void loadEvolution(region),
+          onCloseEvolution: closeEvolution,
+        }}
         aside={
           <TakeHistory
             takes={history.takes}
