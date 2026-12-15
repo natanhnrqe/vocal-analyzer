@@ -1,6 +1,8 @@
 import { StudioIcon } from './StudioIcon'
 import { formatStudioTime } from './studioRollCanvas'
 import type { ExecutionGap, ExecutionRegionAnalysis } from './executionAnalysis'
+import type { ExecutionEvaluation } from './musicalEvaluation'
+import { MusicalEvaluation } from './MusicalEvaluationPanel'
 
 export interface ExecutionSelection {
   startSeconds: number
@@ -9,11 +11,14 @@ export interface ExecutionSelection {
 
 interface ExecutionReviewProps {
   analysis: ExecutionRegionAnalysis | null
+  evaluation?: ExecutionEvaluation | null
+  selectedNoteId?: string | null
   selection: ExecutionSelection | null
   referenceAvailable: boolean
   hasTake: boolean
   onClear: () => void
   onSelectExecution: () => void
+  onSelectNote?: (noteId: string | null) => void
 }
 
 const frequencyFormat = new Intl.NumberFormat('pt-BR', {
@@ -172,12 +177,22 @@ function ReferenceComparison({
 
 export function ExecutionReview({
   analysis,
+  evaluation = null,
+  selectedNoteId = null,
   selection,
   referenceAvailable,
   hasTake,
   onClear,
   onSelectExecution,
+  onSelectNote,
 }: ExecutionReviewProps) {
+  const evaluationPanel = evaluation ? (
+    <MusicalEvaluation
+      evaluation={evaluation}
+      selectedNoteId={selectedNoteId}
+      onSelectNote={onSelectNote}
+    />
+  ) : null
   return (
     <aside className="execution-review" aria-label="Revisão da execução">
       <div className="execution-review__header">
@@ -210,7 +225,10 @@ export function ExecutionReview({
         <>
           <SelectionBounds selection={selection} />
           {analysis && !analysis.enoughData ? (
-            <Insufficient analysis={analysis} />
+            <>
+              <Insufficient analysis={analysis} />
+              {evaluationPanel}
+            </>
           ) : analysis ? (
             <>
               <dl className="execution-review__values">
@@ -262,6 +280,7 @@ export function ExecutionReview({
               </dl>
               <GapList gaps={analysis.gaps} />
               <ReferenceComparison analysis={analysis} referenceAvailable={referenceAvailable} />
+              {evaluationPanel}
             </>
           ) : null}
         </>

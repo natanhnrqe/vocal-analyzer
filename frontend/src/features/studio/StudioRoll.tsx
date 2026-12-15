@@ -40,6 +40,11 @@ import {
 } from '../library/referenceBlobs'
 import { StudioIcon } from './StudioIcon'
 import { analyzeExecutionRegion } from './executionAnalysis'
+import {
+  EVALUATION_TONE_COLORS,
+  evaluateExecutionRegion,
+  evaluationTone,
+} from './musicalEvaluation'
 import { ExecutionReview, type ExecutionSelection } from './ExecutionReview'
 import { TakeComparison } from './TakeComparison'
 import {
@@ -53,6 +58,7 @@ import {
   drawStudioOverview,
   drawStudioRoll,
   formatStudioTime,
+  type StudioRollDiagnostic,
 } from './studioRollCanvas'
 import type { useSongSession } from './useSongSession'
 import {
@@ -73,6 +79,7 @@ const frequencyFormat = new Intl.NumberFormat('pt-BR', {
 interface StudioRollProps {
   guideNotes: readonly PianoRollNote[]
   guideSamples: readonly PianoRollPitchSample[]
+  bpm?: number | null
   session: ReturnType<typeof useSongSession>
   comparison?: readonly ComparisonTake[]
   onEndComparison?: () => void
@@ -175,6 +182,7 @@ function MicrophoneReading({
 export function StudioRoll({
   guideNotes,
   guideSamples,
+  bpm = null,
   session,
   comparison = [],
   onEndComparison,
@@ -216,6 +224,7 @@ export function StudioRoll({
   const [heldWindow, setHeldWindow] = useState<number | null>(null)
   const [showReference, setShowReference] = useState(true)
   const [showExecution, setShowExecution] = useState(true)
+  const [showDiagnostics, setShowDiagnostics] = useState(true)
   const comparisonKey = comparison.map((item) => item.id).join('|')
   const [comparisonVisibility, setComparisonVisibility] = useState<{
     key: string
@@ -278,6 +287,38 @@ export function StudioRoll({
         : null,
     [take, takeVersion, selectionWindow, showTake, guideSamples],
   )
+  const musicalEvaluation = useMemo(
+    () =>
+      selectionWindow && showTake && takeVersion > 0
+        ? evaluateExecutionRegion(
+            take,
+            guideNotes,
+            selectionWindow.startSeconds,
+            selectionWindow.endSeconds,
+            { bpm },
+          )
+        : null,
+    [take, takeVersion, selectionWindow, showTake, guideNotes, bpm],
+  )
+  const diagnostics = useMemo<StudioRollDiagnostic[]>(() => {
+    if (!showDiagnostics || !musicalEvaluation) return []
+    const result: StudioRollDiagnostic[] = []
+    for (const note of musicalEvaluation.notes) {
+      const midi =
+        note.reference?.midi ?? (note.captured ? Math.round(note.captured.medianPitch) : null)
+      if (midi === null) continue
+      const startSeconds = note.reference?.startSeconds ?? note.captured?.startSeconds
+      const endSeconds = note.reference?.endSeconds ?? note.captured?.endSeconds
+      if (startSeconds === undefined || endSeconds === undefined) continue
+      result.push({
+        startSeconds,
+        endSeconds,
+        midi,
+        color: EVALUATION_TONE_COLORS[evaluationTone(note)],
+      })
+    }
+    return result
+  }, [musicalEvaluation, showDiagnostics])
   const micExtremes = useMemo(() => pitchExtremes(micSegments), [micSegments])
   const sharedComparisonRegion = useMemo(() => comparisonRegion(comparison), [comparison])
   // A comparação só existe nos instantes em que as duas execuções têm captura.
@@ -301,6 +342,31 @@ export function StudioRoll({
           )
         : [],
     [comparison, comparisonWindow, guideSamples],
+  )
+  const comparisonEvaluations = useMemo(
+    () =>
+      comparisonWindow
+        ? comparison.map((item) => ({
+            id: item.id,
+            name: item.name,
+            evaluation: evaluateExecutionRegion(
+              item.take,
+              guideNotes,
+              comparisonWindow.startSeconds,
+              comparisonWindow.endSeconds,
+              { bpm },
+            ),
+          }))
+        : [],
+    [comparison, comparisonWindow, guideNotes, bpm],
+  )
+  const comparisonEntries = useMemo(
+    () =>
+      comparisonAnalyses.map((entry) => ({
+        ...entry,
+        evaluation: comparisonEvaluations.find((item) => item.id === entry.id)?.evaluation ?? null,
+      })),
+    [comparisonAnalyses, comparisonEvaluations],
   )
   const comparisonLayers = useMemo(
     () =>
@@ -370,10 +436,11 @@ export function StudioRoll({
         micSegments,
         shapes,
         selectedId,
-        { reference: showReference, execution: showExecution },
+        { reference: showReference, execution: showExecution, diagnostics: showDiagnostics },
         selectionWindow,
         executionAnalysis?.gaps ?? [],
         comparisonLayers,
+        diagnostics,
       )
   }, [
     canvasRef,
@@ -386,9 +453,11 @@ export function StudioRoll({
     selectedId,
     showReference,
     showExecution,
+    showDiagnostics,
     selectionWindow,
     executionAnalysis,
     comparisonLayers,
+    diagnostics,
   ])
 
   useEffect(() => {
@@ -657,6 +726,24 @@ export function StudioRoll({
                 aria-hidden="true"
               />
               Execução
+            </button>
+            <button
+              className="studio-layer-toggle"
+              type="button"
+              aria-pressed={showDiagnostics}
+              title={
+                musicalEvaluation
+                  ? 'Exibir ou ocultar as marcas de diagnóstico da seleção'
+                  : 'Selecione um trecho da execução para ver o diagnóstico'
+              }
+              disabled={!musicalEvaluation}
+              onClick={() => setShowDiagnostics((value) => !value)}
+            >
+              <span
+                className="studio-layer-toggle__swatch studio-layer-toggle__swatch--diagnostic"
+                aria-hidden="true"
+              />
+              Diagnóstico
             </button>
             {comparison.map((item, index) => {
               const visible = !hiddenComparison[item.id]
@@ -939,15 +1026,18 @@ export function StudioRoll({
         {editor.inspector(guideReading, readTime, inspected !== null)}
         <ExecutionReview
           analysis={executionAnalysis}
+          evaluation={musicalEvaluation}
+          selectedNoteId={editor.selectedId}
           selection={selectionWindow}
           referenceAvailable={guideSamples.length > 0}
           hasTake={showTake}
           onClear={() => setSelection(null)}
           onSelectExecution={selectExecution}
+          onSelectNote={editor.onSelect}
         />
         {comparison.length > 0 && onEndComparison && (
           <TakeComparison
-            entries={comparisonAnalyses}
+            entries={comparisonEntries}
             region={comparisonWindow}
             onClose={onEndComparison}
           />

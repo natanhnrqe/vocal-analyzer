@@ -660,6 +660,228 @@ a.studio-action {
   line-height: 1.4;
 }
 
+.studio-layer-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.studio-layer-toggle__swatch--diagnostic {
+  background: linear-gradient(90deg, #2f7d62, #b06a1f, #7a5aa6);
+}
+
+.musical-evaluation {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--studio-line);
+}
+
+.musical-evaluation__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.musical-evaluation__count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--studio-line);
+  border-inline-start-width: 3px;
+  border-radius: 6px;
+  background: #fffdf9;
+  font-size: 0.7rem;
+}
+
+.musical-evaluation__count strong {
+  color: #3c2f27;
+  font-family: var(--studio-mono);
+  font-size: 0.76rem;
+}
+
+.musical-evaluation__count span {
+  color: var(--studio-muted);
+}
+
+.musical-evaluation__coverage {
+  flex-basis: 100%;
+  color: var(--studio-muted);
+  font-size: 0.71rem;
+}
+
+.musical-evaluation__warnings,
+.take-comparison__warnings {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 7px 9px 7px 24px;
+  border: 1px solid var(--studio-line);
+  border-radius: 7px;
+  background: #fbf6ee;
+  color: #6b4d33;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.musical-evaluation__metrics {
+  display: grid;
+  gap: 4px;
+  margin: 9px 0 0;
+}
+
+.musical-evaluation__metrics > div,
+.musical-evaluation__note-values > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.musical-evaluation__metrics dt,
+.musical-evaluation__note-values dt {
+  color: var(--studio-muted);
+  font-size: 0.71rem;
+}
+
+.musical-evaluation__metrics dd,
+.musical-evaluation__note-values dd {
+  margin: 0;
+  text-align: right;
+  font: 0.71rem var(--studio-mono);
+}
+
+.musical-evaluation__notes {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.musical-evaluation__note {
+  border: 1px solid var(--studio-line);
+  border-radius: 7px;
+  background: #fffdf9;
+}
+
+.musical-evaluation__note.is-selected {
+  border-color: #c7ac96;
+  background: #fbf3e8;
+}
+
+.musical-evaluation__note summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+  padding: 7px 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.musical-evaluation__note summary::-webkit-details-marker {
+  display: none;
+}
+
+.musical-evaluation__note-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.musical-evaluation__note summary strong {
+  color: #3c2f27;
+  font-family: var(--studio-mono);
+  font-size: 0.75rem;
+}
+
+.musical-evaluation__note-status {
+  color: var(--studio-muted);
+  font-size: 0.7rem;
+}
+
+.musical-evaluation__note-time {
+  margin-inline-start: auto;
+  color: var(--studio-muted);
+  font: 0.68rem var(--studio-mono);
+}
+
+.musical-evaluation__note-values {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 8px;
+  border-top: 1px solid var(--studio-line);
+}
+
+.musical-evaluation__note-values > div:last-child dd {
+  text-align: left;
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+.musical-evaluation__note .studio-action {
+  margin: 0 8px 8px;
+}
+
+.musical-evaluation .execution-review__hint {
+  margin-top: 8px;
+}
+
+.take-comparison__subhead {
+  margin: 9px 0 5px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--studio-line);
+  color: #534338;
+  font-size: 0.73rem;
+  font-weight: 650;
+}
+
+.take-comparison__evolution {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--studio-line);
+}
+
+.take-comparison__evolution h3 {
+  margin: 0 0 4px;
+  color: #534338;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.take-comparison__deltas {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+}
+
+.take-comparison__deltas > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.take-comparison__deltas dt {
+  color: var(--studio-muted);
+  font-size: 0.71rem;
+}
+
+.take-comparison__deltas dd {
+  margin: 0;
+  text-align: right;
+  font: 0.71rem var(--studio-mono);
+}
+
+.take-comparison__deltas strong {
+  margin-inline-start: 7px;
+  color: #0f6b62;
+}
+
 @media (max-width: 880px) {
   .studio-roll-frame--editor {
     grid-template-columns: minmax(0, 1fr);

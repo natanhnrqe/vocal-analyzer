@@ -495,6 +495,7 @@ function SongSession({
         session={session}
         guideNotes={guideNotes}
         guideSamples={guideSamples}
+        bpm={detail.bpm}
         comparison={comparison ?? []}
         onEndComparison={() => setComparison(null)}
         aside={

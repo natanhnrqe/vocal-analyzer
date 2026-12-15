@@ -15,6 +15,28 @@ export interface ExecutionGap {
   reason: GapReason
 }
 
+/** Amostra de pitch válida, já sem correção de oitava e sem interpolação. */
+export interface ExecutionSample {
+  timeSeconds: number
+  frequencyHz: number
+  confidence: number
+}
+
+/** Intervalo classificado dentro do trecho; `valid` separa pitch de lacuna. */
+export interface ExecutionInterval {
+  startSeconds: number
+  endSeconds: number
+  valid: boolean
+  reason: GapReason | null
+}
+
+export interface ExecutionData {
+  samples: ExecutionSample[]
+  intervals: ExecutionInterval[]
+  /** Observações tocadas pelo trecho, incluindo as inválidas. */
+  sampleCount: number
+}
+
 export interface ExecutionReferenceComparison {
   note: string
   medianHz: number
@@ -53,19 +75,6 @@ export interface ExecutionRegionAnalysis {
   insufficientReason: 'no_capture' | 'no_pitch' | 'too_short' | null
 }
 
-interface ValidSample {
-  timeSeconds: number
-  frequencyHz: number
-  confidence: number
-}
-
-interface Interval {
-  startSeconds: number
-  endSeconds: number
-  valid: boolean
-  reason: GapReason | null
-}
-
 interface ReferencePair {
   cents: number
   executionHz: number
@@ -98,7 +107,7 @@ function mode(values: readonly number[]): number | null {
   return best
 }
 
-function unionSeconds(intervals: readonly Interval[], validOnly = false): number {
+function unionSeconds(intervals: readonly ExecutionInterval[], validOnly = false): number {
   const selected = intervals
     .filter((interval) => !validOnly || interval.valid)
     .filter((interval) => interval.endSeconds > interval.startSeconds)
@@ -122,7 +131,7 @@ function unionSeconds(intervals: readonly Interval[], validOnly = false): number
   return total
 }
 
-function mergeGaps(intervals: readonly Interval[]): ExecutionGap[] {
+function mergeGaps(intervals: readonly ExecutionInterval[]): ExecutionGap[] {
   const invalid = intervals
     .filter((interval) => !interval.valid && interval.endSeconds > interval.startSeconds)
     .sort((left, right) => left.startSeconds - right.startSeconds)
@@ -203,14 +212,12 @@ function nearestReference(
   return best
 }
 
-function analyzePass(
+function collectPass(
   events: readonly LiveEvent[],
   startSeconds: number,
   endSeconds: number,
   confidenceThreshold: number,
-  intervals: Interval[],
-  validSamples: ValidSample[],
-  sampleCount: { value: number },
+  data: ExecutionData,
 ): void {
   const step = estimateStep(events, startSeconds - 0.5, endSeconds)
   for (let index = 0; index < events.length; index++) {
@@ -219,7 +226,12 @@ function analyzePass(
       const start = Math.max(event.startSeconds, startSeconds)
       const end = Math.min(event.endSeconds, endSeconds)
       if (end > start) {
-        intervals.push({ startSeconds: start, endSeconds: end, valid: false, reason: 'capture' })
+        data.intervals.push({
+          startSeconds: start,
+          endSeconds: end,
+          valid: false,
+          reason: 'capture',
+        })
       }
       continue
     }
@@ -232,7 +244,7 @@ function analyzePass(
     const end = nextTime > time ? nextTime : Math.min(time + step, endSeconds)
     const start = Math.max(time, startSeconds)
     if (!(end > start)) continue
-    sampleCount.value += 1
+    data.sampleCount += 1
     const confidence = Number.isFinite(event.frame.confidence)
       ? Math.min(1, Math.max(0, event.frame.confidence))
       : 0
@@ -242,10 +254,10 @@ function analyzePass(
       event.frame.frequencyHz !== null &&
       confidence >= confidenceThreshold
     const frequencyHz = valid ? (event.rawHz ?? event.frame.frequencyHz) : null
-    if (valid && frequencyHz !== null) {
-      validSamples.push({ timeSeconds: time, frequencyHz, confidence })
+    if (valid && frequencyHz !== null && time >= startSeconds) {
+      data.samples.push({ timeSeconds: time, frequencyHz, confidence })
     }
-    intervals.push({
+    data.intervals.push({
       startSeconds: start,
       endSeconds: end,
       valid: valid && frequencyHz !== null,
@@ -254,8 +266,29 @@ function analyzePass(
   }
 }
 
+/**
+ * Coleta amostras válidas e intervalos classificados de um trecho. É a base
+ * comum da revisão de região e da avaliação musical por nota, para que as duas
+ * leiam exatamente os mesmos eventos e a mesma confiança.
+ */
+export function collectExecutionData(
+  take: { region: (startSeconds: number, endSeconds: number) => readonly TakeRegion[] },
+  startSeconds: number,
+  endSeconds: number,
+  options: { confidenceThreshold?: number } = {},
+): ExecutionData {
+  const start = Math.max(0, Math.min(startSeconds, endSeconds))
+  const end = Math.max(start, Math.max(startSeconds, endSeconds))
+  const confidenceThreshold = options.confidenceThreshold ?? STRONG_CONFIDENCE
+  const data: ExecutionData = { samples: [], intervals: [], sampleCount: 0 }
+  for (const region of take.region(start, end)) {
+    collectPass(region.events, start, end, confidenceThreshold, data)
+  }
+  return data
+}
+
 function referenceComparison(
-  validSamples: readonly ValidSample[],
+  validSamples: readonly ExecutionSample[],
   reference: readonly PianoRollPitchSample[],
   confidenceThreshold: number,
   toleranceSeconds: number,
@@ -315,24 +348,11 @@ export function analyzeExecutionRegion(
   const end = Math.max(start, Math.max(startSeconds, endSeconds))
   const confidenceThreshold = options.confidenceThreshold ?? STRONG_CONFIDENCE
   const toleranceSeconds = options.matchToleranceSeconds ?? DEFAULT_MATCH_TOLERANCE_SECONDS
-  const intervals: Interval[] = []
-  const validSamples: ValidSample[] = []
-  const sampleCount = { value: 0 }
+  const data = collectExecutionData(take, start, end, { confidenceThreshold })
+  const validSamples = data.samples
 
-  for (const region of take.region(start, end)) {
-    analyzePass(
-      region.events,
-      start,
-      end,
-      confidenceThreshold,
-      intervals,
-      validSamples,
-      sampleCount,
-    )
-  }
-
-  const analyzedSeconds = unionSeconds(intervals)
-  const validSeconds = unionSeconds(intervals, true)
+  const analyzedSeconds = unionSeconds(data.intervals)
+  const validSeconds = unionSeconds(data.intervals, true)
   const frequencies = validSamples.map((sample) => sample.frequencyHz)
   const pitches = frequencies.map((frequencyHz) => frequencyToPitch(frequencyHz))
   const nearestMidi = pitches.map((pitch) => Math.round(pitch))
@@ -367,7 +387,7 @@ export function analyzeExecutionRegion(
     analyzedSeconds,
     validSeconds,
     validRatio: analyzedSeconds > 0 ? validSeconds / analyzedSeconds : 0,
-    sampleCount: sampleCount.value,
+    sampleCount: data.sampleCount,
     validSampleCount: validSamples.length,
     note: predominant === null ? null : midiToNoteLabel(predominant),
     octave: predominant === null ? null : Math.floor(predominant / 12) - 1,
@@ -376,7 +396,7 @@ export function analyzeExecutionRegion(
     maxHz: frequencies.length > 0 ? Math.max(...frequencies) : null,
     cents,
     stabilityCents,
-    gaps: mergeGaps(intervals),
+    gaps: mergeGaps(data.intervals),
     reference: referenceComparison(validSamples, reference, confidenceThreshold, toleranceSeconds),
     enoughData,
     insufficientReason,

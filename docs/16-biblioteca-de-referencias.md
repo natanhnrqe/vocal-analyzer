@@ -1,16 +1,17 @@
 # 16 — Biblioteca de músicas de referência
 
-> **Marcos 2.1 a 2.8 — concluídos. Marcos 2.9 e 2.10 implementados; validação manual
+> **Marcos 2.1 a 2.8 — concluídos. Marcos 2.9, 2.10 e 2.11 implementados; validação manual
 > pendente.**
 > A biblioteca importa áudio e MIDI, extrai melodia, revisa notas, exibe um **piano roll com
 > playhead sincronizado ao áudio**, **compara uma execução do usuário com a referência** — com
 > alinhamento, classificação por nota, pontuação e mapa de três camadas —, permite **cantar
 > junto com a referência em tempo real**, **finalizar a execução para revisá-la no mesmo
-> editor** e **salvar execuções no histórico para reabrir ou comparar duas tentativas**. A voz
-> do microfone aparece como trajetória contínua na mesma grade, com readout de nota, Hz,
-> oitava, cents, confiança e silêncio; trechos selecionados recebem métricas objetivas e
-> comparação temporal com a referência. O histórico preserva somente trajetória, passagens,
-> lacunas e metadados — **o áudio do microfone nunca é gravado**.
+> editor**, **salvar execuções no histórico para reabrir ou comparar duas tentativas** e
+> **avaliar a execução nota a nota de forma explicável**. A voz do microfone aparece como
+> trajetória contínua na mesma grade, com readout de nota, Hz, oitava, cents, confiança e
+> silêncio; trechos selecionados recebem métricas objetivas, comparação temporal com a
+> referência e diagnósticos por nota de afinação, ritmo e estabilidade. O histórico preserva
+> somente trajetória, passagens, lacunas e metadados — **o áudio do microfone nunca é gravado**.
 
 ## 1. Objetivo e escopo
 
@@ -25,8 +26,9 @@ combina:
 A biblioteca entrega **importar, listar, consultar, editar metadados, consultar o estado,
 excluir, reproduzir o áudio em piano roll sincronizado, importar MIDI, extrair melodia,
 revisar/editar notas, comparar uma execução com pontuação e relatório, cantar junto com a
-referência em tempo real, revisar a execução cantada com métricas objetivas no mesmo editor e
-salvar/reabrir/comparar execuções vocais no histórico da referência**.
+referência em tempo real, revisar a execução cantada com métricas objetivas no mesmo editor,
+salvar/reabrir/comparar execuções vocais no histórico da referência e avaliar a execução nota a
+nota com correspondência, afinação, ritmo, estabilidade e justificativas**.
 
 ### Fora do escopo
 
@@ -791,6 +793,13 @@ resumo sem carregar amostras, seleção de duas execuções, cliente HTTP, compa
 janela temporal sem correção de oitava, região comum ausente e abertura em revisão sem
 microfone).
 
+A avaliação musical do Marco 2.11 é coberta por `tests/musicalEvaluation.test.mjs` (afinação
+dentro/acima/abaixo da referência, oitava sem correção, nota diferente sem virar erro de cents,
+início e duração em ms/batidas, BPM ausente, vibrato natural, pitch instável ambíguo, nota
+omitida por silêncio, baixa confiança/lacuna/sem captura como não avaliáveis, referência
+sobreposta, passagens por seek, notas adicionais, evolução só na mesma região, referência sem
+notas, determinismo e ausência de pontuação/ranking/medalha/veredito).
+
 ### Comandos
 
 ```bash
@@ -855,6 +864,36 @@ pnpm build
   linha do tempo dentro de uma tolerância fixa. Não há alinhamento elástico/DTW nem correção
   de atraso por trecho; se o cantor acelerar, atrasar ou pular compassos, o trecho fica
   desalinhado e a diferença em cents deve ser lida com cautela.
+- A avaliação do Marco 2.11 também é **estritamente temporal**: a correspondência parte da nota
+  de referência e do pitch capturado no mesmo intervalo, sem DTW. Se o cantor deslocar uma
+  frase inteira ou mudar o andamento local, a nota pode ficar **ambígua** ou **não avaliável**;
+  o sistema não força uma correspondência para “consertar” o diagnóstico.
+- A avaliação é **monofônica**: `PianoRollNote` não carrega voz, então notas de referência
+  sobrepostas são marcadas como **ambíguas** em vez de escolher uma delas. Referências
+  polifônicas precisam ser reduzidas a uma melodia para uma leitura nota a nota confiável.
+- Silêncio, lacuna de captura, baixa confiança e cobertura parcial **não** viram erro do
+  usuário; elas geram **não avaliável** com justificativa. Uma nota só aparece como **sem pitch
+  capturado** quando a lacuna de silêncio cobre a maior parte do intervalo, e notas adicionais
+  exigem pitch sustentado, duração e amostras mínimas entre notas de referência.
+- Os limiares do Marco 2.11 são heurísticas fixas e documentados na seção 14 (confiança 0,5;
+  tolerância temporal 0,12 s; início 80 ms; cobertura mínima 30%; mesma nota até 250 ¢;
+  oitava consistente com 50 ¢ de resíduo; mínimo de 3 amostras; vibrato 3–10 Hz com extensão
+  mínima de 8 ¢; mudança brusca de 150 ¢ em 60 ms; dispersão instável acima de 300 ¢). Eles
+  **não** são uma calibração de qualidade vocal e podem precisar de ajuste após validação
+  manual com gravações reais.
+- O vibrato é detectado por cruzamentos de limiar sobre o desvio em cents; vibrato extremo,
+  trêmulo irregular ou ruído podem ser classificados como **instável/ambíguo**. Vibrato natural
+  não é tratado como erro por padrão.
+- A avaliação não é persistida: ela é calculada sob demanda para a seleção atual e para a
+  região comum de duas execuções do histórico. Reabrir a página ou limpar a seleção exige
+  recalcular; nada é gravado além da própria execução salva.
+- A evolução entre execuções só compara a **mesma região temporal**. Duas tentativas cantadas
+  em trechos diferentes não geram deltas, e a mais recente não é promovida a melhor. Não há
+  nota final, ranking, medalha, porcentagem de acerto, veredito ou classificação automática de
+  qualidade vocal.
+- A compensação de latência do Marco 2.8 continua sendo um ajuste manual aplicado à captura;
+  a avaliação não estima nem corrige atrasos por trecho.
+- A comparação do Marco 2.9 é **temporal**: casa amostras da execução e da referência na mesma
 - Silêncio, lacuna de captura e baixa confiança aparecem como lacunas e não entram no cálculo
   de Hz, cents ou estabilidade. Seleções muito curtas podem ter menos de três amostras e
   exibir **dados insuficientes**, sem valores estimados.
@@ -1035,3 +1074,204 @@ na Biblioteca.
 13. **Falhas e limites**: pare o backend e confirme os estados de falha ao carregar, salvar,
     abrir, excluir e comparar, com nova tentativa disponível. Confirme que o áudio do microfone
     não aparece em `backend/data` e que nenhum arquivo de teste foi versionado.
+
+## 14. Avaliação musical do Marco 2.11
+
+> **Estratégia documentada para orientar a implementação.** A avaliação é descritiva e
+> explicável: não existe nota final, ranking, medalha, porcentagem de acerto, veredito ou
+> classificação de qualidade vocal. A validação manual deste marco também **não foi executada**
+> neste ambiente físico; o roteiro está no fim desta seção.
+
+### 14.1 Dados usados (e não usados)
+
+A avaliação parte do que já existe, sem duplicar cálculos nem mudar o detector:
+
+- notas de referência (`midi`, `start_seconds`, `end_seconds`) e a trajetória vocal da
+  referência, quando disponível para leitura;
+- execução em memória ou persistida: observações com `raw_hz`/`smoothed_hz`, `confidence`,
+  `voiced`, `state`, passagens separadas por seek e lacunas explícitas `[start, end)`;
+- janela temporal selecionada no piano roll e BPM da referência, quando cadastrado.
+
+A exibição usa `raw_hz ?? smoothed_hz`, como o restante do editor. `smoothed_hz` **não** é
+recalculado nem inventado quando a captura é `quiet`/`uncertain`. A avaliação não lê áudio,
+não persiste resultados e não altera a segmentação do backend. `executionAnalysis.ts` expõe
+`collectExecutionData` para que a revisão de região e a avaliação por nota leiam exatamente os
+mesmos eventos, intervalos e limiar de confiança.
+
+### 14.2 Correspondência referência ↔ execução
+
+1. Cada nota de referência que toca a janela é avaliada no **próprio intervalo** `[start, end)`.
+2. O pitch capturado é procurado apenas dentro desse intervalo; notas próximas no tempo não são
+   assumidas como a mesma nota musical.
+3. A nota é **ambígua** quando há outra nota de referência sobreposta ao seu intervalo. Não se
+   escolhe uma voz ou uma das notas por proximidade.
+4. A nota é **não avaliável** quando a lacuna de captura, a baixa confiança ou a cobertura
+   parcial dominam o intervalo, com justificativa específica.
+5. Uma nota só é **sem pitch capturado** quando há silêncio (`voiced=false`/sem F0) cobrindo a
+   maior parte do intervalo. Silêncio não é automaticamente erro do usuário.
+6. **Notas adicionais** são trechos de pitch sustentado dentro dos limites da referência que não
+   se sobrepõem a nenhuma nota esperada, com duração e número mínimo de amostras.
+7. Passagens separadas por seek continuam separadas: uma lacuna entre passagens nunca é ligada
+   por interpolação nem tratada como uma nota longa.
+8. Não há DTW nem alinhamento elástico. Se a correspondência temporal não for confiável, a
+   região é marcada como não avaliável ou ambígua em vez de gerar um diagnóstico definitivo.
+
+O pareamento usa tolerância temporal padrão de **0,12 s** para os limites da janela e exige no
+mínimo **3 amostras válidas** para uma nota ser medida.
+
+### 14.3 Afinação
+
+Para cada amostra capturada dentro da nota:
+
+```
+cents = 1200 × log2(frequência_capturada / frequência_referência)
+```
+
+- A frequência de referência vem do MIDI da nota (`midiToFrequency`), não de uma nota corrigida.
+- O resultado mostra frequência esperada, frequência capturada mediana, mediana dos cents,
+  desvio absoluto mediano, distribuição p10–p90 e contagem de notas acima/abaixo/dentro.
+- **Dentro da tolerância** usa ±50 ¢. Entre 50 ¢ e 250 ¢ a nota continua **correspondente**, mas
+  o motivo é **acima** ou **abaixo** da referência.
+- A diferença de oitava só é declarada quando o resíduo em relação a múltiplos de 1200 ¢ é
+  consistente (≤ 50 ¢) em pelo menos 80% das amostras. Uma oitava acima/abaixo é um estado
+  próprio; **nunca** se desloca a frequência capturada para a oitava da referência.
+- Fora de ±250 ¢ sem relação de oitava consistente, a nota é **diferente**; isso não é lido como
+  desafinação em cents da nota esperada.
+
+### 14.4 Ritmo
+
+- **Início**: diferença entre o começo do trecho capturado e o início da nota, em ms. Com BPM,
+  também em batidas (`ms / (60000 / BPM)`). A tolerância padrão é 80 ms; abaixo disso é
+  **antecipado**, acima é **atrasado**.
+- **Duração**: diferença e razão entre a duração capturada e a esperada. Razão < 0,6 é **curta**;
+  > 1,5 é **longa**. O fim capturado é limitado pelo início da próxima nota e por uma margem de
+  0,5 s, para não atribuir a uma nota o sustain da seguinte.
+- **Sustentação/interrupção**: uma nota é **interrompida** quando há um salto de captura maior
+  que 0,08 s dentro dela; caso contrário e com duração razoável, é **sustentada**.
+- A compensação de latência do Marco 2.8 já foi aplicada aos timestamps da captura. A avaliação
+  não refaz esse alinhamento.
+- Sem BPM cadastrado, o ritmo aparece apenas em ms e o painel avisa que as batidas não estão
+  disponíveis.
+
+### 14.5 Estabilidade
+
+- Desvio-padrão do pitch contínuo em cents, desvio mediano absoluto e dispersão p10–p90.
+- **Vibrato** é detectado por extensão (p10–p90 ≥ 8 ¢) e taxa de cruzamentos entre 3 e 10 Hz.
+  Vibrato natural é informativo e **não** vira erro por padrão.
+- Mudanças bruscas são medidas entre amostras vizinhas separadas por até 60 ms; saltos acima de
+  150 ¢ são contados, mas não viram veredito isolado.
+- Dispersão acima de 300 ¢ marca a nota como **ambígua/instável**, pois a leitura de afinação
+  deixa de ser confiável.
+- A proporção de baixa confiança é registrada por nota; quando domina o intervalo, a nota é
+  **não avaliável** em vez de receber um diagnóstico.
+
+### 14.6 Omitidas, adicionais, ambíguas e não avaliáveis
+
+| Estado | Critério resumido | O que o painel mostra |
+| --- | --- | --- |
+| Correspondente | pitch válido cobrindo a nota; cents dentro/depois de ±50 ¢ | afinação, oitava, início, duração, estabilidade, confiança |
+| Oitava | relação de oitava consistente | oitava acima/abaixo, frequência real preservada |
+| Nota diferente | altura fora da nota, sem relação de oitava | “não tratada como desafinação desta nota” |
+| Sem pitch capturado | silêncio cobre a maior parte da nota | justificativa de pausa/respiração/escolha |
+| Nota adicional | pitch sustentado fora de qualquer nota, entre a primeira e a última | Hz/nota capturada, estabilidade |
+| Ambígua | referência sobreposta ou pitch instável | motivo e ausência de veredito |
+| Não avaliável | lacuna de captura, baixa confiança, poucas amostras ou cobertura parcial | motivo e cobertura, sem valores inventados |
+
+### 14.7 Evolução entre execuções
+
+A comparação de duas execuções salvas usa o histórico do Marco 2.10 e calcula a avaliação de
+cada uma **na mesma região temporal comum**. Os deltas mostram valor anterior → posterior e a
+diferença para desvio absoluto mediano, início mediano, razão de duração, estabilidade, notas
+confiáveis, sem pitch, adicionais e oitavas. A ordem é apenas a ordem escolhida no histórico:
+**a execução mais recente não é promovida a melhor**. Regiões diferentes não geram deltas e o
+painel avisa que a evolução não é comparável.
+
+### 14.8 Visualização no piano roll
+
+- A camada **Diagnóstico** é exibida ao lado de **Referência** e **Execução** e pode ser
+  ocultada a qualquer momento; ela só aparece quando há uma seleção com avaliação.
+- Cada nota recebe um traço curto e discreto na cor do estado, sob a nota, sem substituir as
+  notas/curva âmbar da referência nem a trajetória ciano/verde-água.
+- Eixos, zoom, playhead, navegação, seleção e comparação continuam compartilhados. Não há outra
+  página, editor ou piano roll.
+- Ao selecionar uma nota ou região, o painel lista as notas avaliadas; cada item abre
+  correspondência, afinação, oitava, início/duração, estabilidade, confiança, cobertura e
+  justificativa. Clicar em uma nota avaliada pode selecioná-la no piano roll.
+
+### 14.9 Limiares padrão
+
+| Parâmetro | Valor |
+| --- | --- |
+| Confiança mínima da amostra | 0,5 |
+| Tolerância temporal da janela | 0,12 s |
+| Tolerância de início | 80 ms |
+| Janela para início antecipado | 0,2 s |
+| Margem de fim atrasado | 0,5 s |
+| Cobertura mínima da nota | 30% |
+| Mesma nota (cents) | 250 ¢ |
+| Resíduo de oitava consistente | 50 ¢ em ≥ 80% das amostras |
+| Duração mínima de nota adicional | 0,12 s |
+| Amostras mínimas por nota | 3 |
+| Interrupção | salto > 0,08 s |
+| Extensão mínima de vibrato | 8 ¢ |
+| Taxa de vibrato | 3–10 Hz |
+| Mudança brusca | 150 ¢ em até 60 ms |
+| Dispersão instável | > 300 ¢ |
+
+### 14.10 Testes automatizados
+
+`tests/musicalEvaluation.test.mjs` cobre: afinação dentro/acima/abaixo; oitava sem correção;
+nota diferente sem virar erro de cents; início e duração em ms e batidas; BPM ausente; vibrato
+natural; pitch instável; nota omitida por silêncio; baixa confiança, lacuna e ausência de
+captura como não avaliáveis; referência sobreposta; passagens por seek; notas adicionais;
+evolução só na mesma região; referência sem notas; determinismo; e ausência de
+pontuação/ranking/medalha/veredito.
+
+### 14.11 Verificação manual do Marco 2.11
+
+> **Não executada neste ambiente.** Exige microfone e fones físicos e o arquivo local
+> `test/Radiohead - Creep (Vocals Only).wav`. O marco permanece **implementado, mas não
+> declarado concluído** até a execução deste roteiro.
+
+Pré-requisitos: backend e frontend em execução, referência importada de
+`test/Radiohead - Creep (Vocals Only).wav` (com BPM cadastrado e notas de referência), microfone
+e fones conectados, volume da referência audível e **Ajustes do microfone** disponíveis.
+
+1. **Seleção**: cante um trecho, finalize a execução e arraste sobre a grade; confirme que o
+   painel **Avaliação musical** aparece com contagens, avisos e métricas, e que **Selecionar
+   execução inteira** avalia todas as notas do trecho cantado.
+2. **Afinação dentro**: cante uma nota estável próxima da referência; confirme a nota
+   **correspondente**, cents medianos próximos de zero, distribuição p10–p90 e tendência
+   “dentro”.
+3. **Acima/abaixo**: repita deliberadamente um pouco acima e um pouco abaixo; confirme os
+   estados **acima/abaixo**, os cents com sinal e a contagem correspondente, sem nota final.
+4. **Oitava**: cante uma oitava acima e depois abaixo; confirme **diferença de oitava**,
+   frequência capturada real (sem correção) e o aviso de que a frequência não foi deslocada.
+5. **Nota diferente**: cante uma altura claramente fora da nota esperada; confirme **nota
+   diferente** e a justificativa de que não foi tratada como desafinação em cents.
+6. **Início**: entre antes e depois do ataque da nota; confirme **antecipado/atrasado** em ms e,
+   com BPM cadastrado, em batidas. Remova o BPM e confirme que o painel passa a mostrar apenas
+   ms, com aviso.
+7. **Duração**: sustaine além e corte antes do fim da nota; confirme **longa/curta**,
+   **sustentada/interrompida** e a razão de duração.
+8. **Estabilidade e vibrato**: cante uma nota com vibrato natural e outra com oscilação
+   exagerada; confirme que o vibrato é informativo e que a oscilação extrema vira **ambígua**
+   sem veredito de erro.
+9. **Silêncio e baixa confiança**: cante apenas parte de uma nota, faça uma pausa e afaste-se do
+   microfone; confirme **sem pitch capturado** ou **não avaliável** com justificativa, sem
+   valores inventados e sem tratar silêncio como erro.
+10. **Lacuna e seek**: pause/retome ou faça seek durante a captura; confirme que as passagens
+    continuam separadas, que a lacuna não é ligada e que a nota afetada fica **não avaliável**
+    quando a correspondência não é confiável.
+11. **Omitidas/adicionais/sobrepostas**: pule uma nota esperada, cante uma nota extra entre duas
+    notas e, se a referência tiver notas sobrepostas, confirme **sem pitch capturado**,
+    **nota adicional** e **ambígua** conforme o caso.
+12. **Camada e detalhe por nota**: mostre e oculte **Diagnóstico**; confirme que notas, curva
+    âmbar, trajetória ciano/verde-água, eixos, zoom, playhead e seleção permanecem intactos.
+    Abra uma nota avaliada e confira correspondência, afinação, início/duração, estabilidade,
+    confiança e justificativa; use o botão para selecioná-la no piano roll.
+13. **Evolução e limites**: salve duas execuções, abra **Comparar** e confirme a avaliação de
+    cada uma na região comum, os deltas “anterior → posterior” e o aviso de que não há ranking
+    nem melhor execução. Compare trechos diferentes e confirme que a evolução fica indisponível.
+    Pare o backend e confirme os estados de falha; verifique que nenhum áudio do microfone foi
+    gravado em `backend/data` e que o arquivo de teste não foi versionado.

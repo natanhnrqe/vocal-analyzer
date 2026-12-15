@@ -264,6 +264,11 @@ export function frequencyToPitch(frequencyHz: number): number {
   return A4_MIDI + SEMITONES_PER_OCTAVE * Math.log2(frequencyHz / A4_FREQUENCY_HZ)
 }
 
+/** Frequência temperada de um MIDI (aceita fração); não arredonda a altura. */
+export function midiToFrequency(midi: number): number {
+  return A4_FREQUENCY_HZ * 2 ** ((midi - A4_MIDI) / SEMITONES_PER_OCTAVE)
+}
+
 /** Posição vertical de um pitch contínuo, na mesma escala dos blocos. */
 export function pitchToY(pitch: number, layout: PianoRollLayout): number {
   return layout.top + (layout.maxMidi + 0.5 - pitch) * layout.rowHeight

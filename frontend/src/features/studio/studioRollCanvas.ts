@@ -146,6 +146,7 @@ function drawContour(
 export interface StudioRollLayers {
   reference: boolean
   execution: boolean
+  diagnostics: boolean
 }
 
 export interface StudioRollSelection {
@@ -162,6 +163,14 @@ export interface StudioRollComparison {
   color: string
   segments: readonly PianoRollPitchSegment[]
   gaps: readonly StudioRollGap[]
+}
+
+/** Marca discreta de diagnóstico sob a nota; não substitui a nota da referência. */
+export interface StudioRollDiagnostic {
+  startSeconds: number
+  endSeconds: number
+  midi: number
+  color: string
 }
 
 function drawSelection(
@@ -209,10 +218,11 @@ export function drawStudioRoll(
   microphone: readonly PianoRollPitchSegment[],
   shapes: readonly EditorNoteShape[],
   selected: string | null,
-  layers: StudioRollLayers = { reference: true, execution: true },
+  layers: StudioRollLayers = { reference: true, execution: true, diagnostics: true },
   selection: StudioRollSelection | null = null,
   gaps: readonly StudioRollGap[] = [],
   comparison: readonly StudioRollComparison[] = [],
+  diagnostics: readonly StudioRollDiagnostic[] = [],
 ) {
   const ink = LIBRARY_GRID
   const { left, top, plotWidth, plotBottom, rowHeight, minMidi, maxMidi } = layout
@@ -294,6 +304,21 @@ export function drawStudioRoll(
     ctx.restore()
   })
   if (layers.reference) drawContour(ctx, guide, '#6f3325', 1.55)
+  if (layers.diagnostics) {
+    ctx.save()
+    ctx.globalAlpha = 0.72
+    for (const item of diagnostics) {
+      const from = Math.max(item.startSeconds, layout.startSeconds)
+      const to = Math.min(item.endSeconds, layout.endSeconds)
+      if (to <= from) continue
+      const x1 = timeToX(from, layout)
+      const x2 = timeToX(to, layout)
+      const y = midiToY(item.midi, layout) + rowHeight * 0.34
+      ctx.fillStyle = item.color
+      ctx.fillRect(x1, y, Math.max(2, x2 - x1), 2)
+    }
+    ctx.restore()
+  }
   ctx.restore()
 }
 

@@ -394,6 +394,76 @@ Critérios verificados nesta etapa:
       [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#13-verificação-manual-do-marco-210).
       Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
 
+### Marco 2.11 — Avaliação musical explicável da execução (implementado; validação manual pendente)
+
+- A estratégia está documentada em
+  [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#14-avaliação-musical-do-marco-211)
+  e foi a base do módulo. Ela parte dos dados já existentes — notas e trajetória da referência,
+  execução persistida, passagens, lacunas e confiança — sem duplicar a segmentação do backend nem
+  alterar o detector de pitch. Não há DTW, alinhamento elástico, correção de oitava ou
+  dependência nova.
+- `executionAnalysis.ts` foi refatorado para expor `collectExecutionData`, a mesma leitura
+  determinística usada pela revisão de região e pela avaliação por nota: amostras válidas,
+  intervalos de captura/silêncio/baixa confiança e recorte estrito da janela. Nenhum cálculo é
+  refeito a cada playhead; a avaliação roda sob demanda, quando há seleção, e não é persistida.
+- `musicalEvaluation.ts` é um módulo puro que casa cada nota de referência com o pitch capturado
+  dentro do próprio intervalo da nota. A correspondência considera tempo, frequência esperada,
+  duração, cobertura, confiança, sobreposição de notas e descontinuidades; notas próximas no
+  tempo **não** são assumidas como a mesma nota musical.
+- **Afinação**: cents por `1200 × log2(frequência capturada / frequência esperada)`, com
+  frequência mediana capturada, distribuição p10–p90, tendência acima/abaixo e diferença de
+  oitava só quando consistente. A frequência capturada nunca é corrigida ou deslocada; erro de
+  cents dentro da oitava e diferença de uma ou mais oitavas são estados distintos.
+- **Ritmo**: início antecipado/atrasado e duração menor/maior em ms, com conversão para batidas
+  apenas quando o BPM da referência está disponível. A compensação de latência do Marco 2.8
+  continua aplicada na captura; a avaliação não reajusta o alinhamento. Notas sustentadas e
+  interrompidas são descritas separadamente.
+- **Estabilidade**: desvio-padrão em cents, desvio mediano, dispersão p10–p90, vibrato (taxa e
+  extensão), mudanças bruscas e proporção de baixa confiança. Vibrato natural não vira erro
+  automaticamente; oscilação extrema ou relação de oitava inconsistente gera estado **ambíguo**.
+- **Omitidas, adicionais e não avaliáveis**: uma nota só é **sem pitch capturado** quando a
+  lacuna de silêncio cobre a maior parte do intervalo. Silêncio, baixa confiança, lacuna de
+  captura, referência sobreposta e cobertura parcial geram **não avaliável** com justificativa;
+  nunca são convertidos automaticamente em erro do usuário. Notas adicionais exigem pitch
+  sustentado entre notas de referência, com duração e amostras mínimas.
+- **Evolução**: a comparação de duas execuções do histórico reutiliza as mesmas métricas e só
+  calcula diferenças quando as duas foram avaliadas na mesma região temporal. A tentativa mais
+  recente não é assumida como melhor; regiões diferentes não são comparadas como se fossem o
+  mesmo trecho.
+- **Visualização**: uma camada discreta de diagnóstico no piano roll existente marca cada nota
+  com um traço curto na cor do estado, exibível/ocultável ao lado de **Referência** e
+  **Execução**. Notas, curva âmbar da referência, trajetória ciano/verde-água, eixos, zoom,
+  playhead, navegação e seleção permanecem intactos. Ao selecionar uma nota/região, o painel de
+  revisão mostra correspondência, afinação, início/duração, estabilidade, confiança e a
+  justificativa de cada estado.
+- O resultado é independente da interface e não contém nota final, ranking, medalha,
+  classificação de usuários ou porcentagem sem base explicada. A única porcentagem exibida é a
+  cobertura de notas com correspondência confiável, sempre acompanhada das contagens.
+
+Critérios verificados nesta etapa:
+
+- [x] Estratégia, correspondência, métricas e limitações documentadas antes da implementação.
+- [x] Coleta determinística compartilhada, sem recálculo por playhead nem persistência nova.
+- [x] Correspondência por nota com tempo, frequência, duração, cobertura, confiança, passagens,
+      lacunas, sobreposição e descontinuidades; sem DTW.
+- [x] Afinação em cents, frequências esperada/capturada, distribuição, tendência e oitava sem
+      correção automática.
+- [x] Ritmo em ms e, quando há BPM, em batidas; duração, sustentação e interrupção.
+- [x] Estabilidade com dispersão, vibrato, mudanças bruscas e baixa confiança; vibrato não é
+      erro por padrão.
+- [x] Omitidas, adicionais, ambíguas e não avaliáveis só com dados suficientes e justificativa.
+- [x] Camada de diagnóstico exibível/ocultável no piano roll existente, sem redesenhar a
+      Biblioteca nem alterar as camadas anteriores.
+- [x] Painel por nota/região com correspondência, afinação, início/duração, estabilidade,
+      confiança e justificativa.
+- [x] Evolução entre execuções do histórico sem eleger a mais recente nem comparar regiões
+      diferentes.
+- [x] Testes de afinação, ritmo, estabilidade, correspondência, evolução, determinismo e
+      ausência de diagnósticos definitivos.
+- [ ] Validação manual com “Creep (Vocals Only)”, microfone e fones nos 13 cenários de
+      [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#14-avaliação-musical-do-marco-211).
+      Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -413,10 +483,10 @@ Critérios verificados nesta etapa:
 
 **Estado:** T2.1–T2.4 e T2.6–T2.10 concluídas nos Marcos 2.1–2.5; o Marco 2.6 adicionou a
 trajetória vocal contínua, o Marco 2.7 estendeu a comparação, o Marco 2.8 entregou a
-reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca e os Marcos 2.9 e 2.10
-entregaram a revisão da execução e o histórico voluntário no mesmo editor. T2.5 continua
-parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e T2.12
-continuam pendentes por decisão de escopo (sem Demucs nesta fase).
+reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca e os Marcos 2.9, 2.10 e 2.11
+entregaram a revisão da execução, o histórico voluntário e a avaliação musical explicável no
+mesmo editor. T2.5 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem
+onsets/DTW. T2.11 e T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 
 ### Dependências
 
