@@ -343,7 +343,12 @@ function SongSession({
   async function openTake(takeId: string) {
     const detail = await history.open(takeId)
     if (!detail) return
-    session.loadTake(takePassesToLive(detail), practiceRangeOf(detail))
+    try {
+      session.loadTake(takePassesToLive(detail), practiceRangeOf(detail))
+    } catch (failure) {
+      history.reportOpenError(errorMessage(failure))
+      return
+    }
     setLoadedTakeId(detail.id)
     setSavedTakeVersion(session.take.version())
     setComparison(null)
@@ -396,7 +401,11 @@ function SongSession({
   async function compareTakes(pair: readonly [string, string]) {
     const details = await history.compare(pair)
     if (!details) return
-    setComparison(buildComparisonTakes(details))
+    try {
+      setComparison(buildComparisonTakes(details))
+    } catch (failure) {
+      history.reportComparisonError(errorMessage(failure))
+    }
   }
 
   return (

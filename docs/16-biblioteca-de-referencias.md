@@ -1557,7 +1557,7 @@ trocar a referência. Não foram adicionadas dependências.
 
 ### 16.7 Limitações conhecidas
 
-- A validação manual física dos Marcos 2.9–2.13 permanece pendente.
+- A validação manual física dos Marcos 2.9–2.14 permanece pendente; a auditoria integrada do Marco 2.14 está em [17-auditoria-integrada.md](17-auditoria-integrada.md).
 - As ocorrências não são atualizadas em tempo real durante a reprodução; é preciso pausar.
 - A classificação de ocorrência herda os limiares e a cobertura do Marco 2.11; não há novo critério
   musical.
@@ -1617,3 +1617,16 @@ Pré-requisitos: backend e frontend em execução, referência importada de
 13. **Troca de referência e limpeza**: troque de referência durante ou depois da prática e confirme
     que microfone, contexto de áudio, repetição e seleção diagnóstica foram encerrados; confirme
     também que execuções antigas abrem normalmente e que o WAV de teste não foi versionado.
+
+## 17. Marco 2.14 — Auditoria integrada e complemento do roteiro físico
+
+A auditoria técnica e funcional integrada (integridade de notas/trajetórias, transações e migrações,
+idempotência, concorrência, recursos de captura/áudio, estados/erros, API/arquivos/segurança e
+desempenho) está documentada em [17-auditoria-integrada.md](17-auditoria-integrada.md), com a
+listagem de problemas corrigidos, limitações remanescentes, testes automatizados e o roteiro manual.
+
+**Separação explícita:** os testes automatizados do Marco 2.14 validam os fluxos de software e a
+compatibilidade com bancos legados; a validação física dos Marcos 2.9–2.14 (especialmente com o
+Creep local, microfone e fones confiáveis) continua **pendente** e deve seguir o roteiro de
+`17-auditoria-integrada.md#176-roteiro-manual-pendente-físico`, complementando os roteiros de
+2.12 e 2.13 acima. O WAV local de teste não é versionado.

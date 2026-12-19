@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createReferenceTake,
   deleteReferenceTake,
@@ -37,9 +37,45 @@ export function useTakeHistory(referenceId: string) {
   const [deleteError, setDeleteError] = useState('')
   const [comparing, setComparing] = useState(false)
   const [comparisonError, setComparisonError] = useState('')
+  const currentReference = useRef<string | null>(referenceId)
+  const mounted = useRef(true)
+  const previousReference = useRef(referenceId)
+  const saveOperation = useRef(0)
+  const openOperation = useRef(0)
+  const deleteOperation = useRef(0)
+  const compareOperation = useRef(0)
   const requestKey = `${referenceId}:${reloadKey}`
   const listState: TakeListState =
     loadedKey !== requestKey ? 'loading' : listError ? 'error' : 'ready'
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    currentReference.current = referenceId
+    if (previousReference.current === referenceId) return
+    previousReference.current = referenceId
+    saveOperation.current++
+    openOperation.current++
+    deleteOperation.current++
+    compareOperation.current++
+    setTakes([])
+    setListError('')
+    setLoadedKey('')
+    setSaving(false)
+    setSaveError('')
+    setSavedId(null)
+    setOpeningId(null)
+    setOpenError('')
+    setDeletingId(null)
+    setDeleteError('')
+    setComparing(false)
+    setComparisonError('')
+  }, [referenceId])
 
   useEffect(() => {
     let active = true
@@ -69,27 +105,37 @@ export function useTakeHistory(referenceId: string) {
     setSaveError('')
   }, [])
 
+  const reportOpenError = useCallback((message: string) => setOpenError(message), [])
+
   const save = useCallback(
     async (input: SaveTakeInput): Promise<VocalTakeDetail | null> => {
+      const reference = referenceId
+      const operation = ++saveOperation.current
+      const active = () =>
+        mounted.current &&
+        currentReference.current === reference &&
+        saveOperation.current === operation
+      if (currentReference.current !== reference) return null
       setSaving(true)
       setSaveError('')
       try {
-        const detail = await createReferenceTake(referenceId, {
+        const detail = await createReferenceTake(reference, {
           name: input.name.trim() || null,
           client_token: input.clientToken,
           practice_start_seconds: input.practiceStartSeconds ?? null,
           practice_end_seconds: input.practiceEndSeconds ?? null,
           passes: input.passes,
         })
+        if (!active()) return null
         setTakes((current) => addTakeSummary(current, detail))
         setSavedId(detail.id)
         setListError('')
         return detail
       } catch (failure) {
-        setSaveError(errorMessage(failure))
+        if (active()) setSaveError(errorMessage(failure))
         return null
       } finally {
-        setSaving(false)
+        if (active()) setSaving(false)
       }
     },
     [referenceId],
@@ -97,15 +143,23 @@ export function useTakeHistory(referenceId: string) {
 
   const open = useCallback(
     async (takeId: string): Promise<VocalTakeDetail | null> => {
+      const reference = referenceId
+      if (!mounted.current || currentReference.current !== reference) return null
+      const operation = ++openOperation.current
+      const active = () =>
+        mounted.current &&
+        currentReference.current === reference &&
+        openOperation.current === operation
       setOpeningId(takeId)
       setOpenError('')
       try {
-        return await getReferenceTake(referenceId, takeId)
+        const detail = await getReferenceTake(reference, takeId)
+        return active() ? detail : null
       } catch (failure) {
-        setOpenError(errorMessage(failure))
+        if (active()) setOpenError(errorMessage(failure))
         return null
       } finally {
-        setOpeningId(null)
+        if (active()) setOpeningId(null)
       }
     },
     [referenceId],
@@ -113,19 +167,27 @@ export function useTakeHistory(referenceId: string) {
 
   const remove = useCallback(
     async (takeId: string): Promise<boolean> => {
+      const reference = referenceId
+      if (!mounted.current || currentReference.current !== reference) return false
+      const operation = ++deleteOperation.current
+      const active = () =>
+        mounted.current &&
+        currentReference.current === reference &&
+        deleteOperation.current === operation
       setDeletingId(takeId)
       setDeleteError('')
       try {
-        await deleteReferenceTake(referenceId, takeId)
+        await deleteReferenceTake(reference, takeId)
+        if (!active()) return false
         setTakes((current) => removeTakeSummary(current, takeId))
         setSavedId((current) => (current === takeId ? null : current))
         setListError('')
         return true
       } catch (failure) {
-        setDeleteError(errorMessage(failure))
+        if (active()) setDeleteError(errorMessage(failure))
         return false
       } finally {
-        setDeletingId(null)
+        if (active()) setDeletingId(null)
       }
     },
     [referenceId],
@@ -133,25 +195,33 @@ export function useTakeHistory(referenceId: string) {
 
   const compare = useCallback(
     async (pair: readonly [string, string]): Promise<[VocalTakeDetail, VocalTakeDetail] | null> => {
+      const reference = referenceId
+      if (!mounted.current || currentReference.current !== reference) return null
+      const operation = ++compareOperation.current
+      const active = () =>
+        mounted.current &&
+        currentReference.current === reference &&
+        compareOperation.current === operation
       setComparing(true)
       setComparisonError('')
       try {
         const [first, second] = await Promise.all([
-          getReferenceTake(referenceId, pair[0]),
-          getReferenceTake(referenceId, pair[1]),
+          getReferenceTake(reference, pair[0]),
+          getReferenceTake(reference, pair[1]),
         ])
-        return [first, second]
+        return active() ? [first, second] : null
       } catch (failure) {
-        setComparisonError(errorMessage(failure))
+        if (active()) setComparisonError(errorMessage(failure))
         return null
       } finally {
-        setComparing(false)
+        if (active()) setComparing(false)
       }
     },
     [referenceId],
   )
 
   const clearComparisonError = useCallback(() => setComparisonError(''), [])
+  const reportComparisonError = useCallback((message: string) => setComparisonError(message), [])
 
   return {
     takes,
@@ -165,6 +235,7 @@ export function useTakeHistory(referenceId: string) {
     save,
     openingId,
     openError,
+    reportOpenError,
     open,
     deletingId,
     deleteError,
@@ -172,6 +243,7 @@ export function useTakeHistory(referenceId: string) {
     comparing,
     comparisonError,
     clearComparisonError,
+    reportComparisonError,
     compare,
   }
 }

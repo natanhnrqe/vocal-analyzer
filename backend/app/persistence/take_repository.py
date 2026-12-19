@@ -101,6 +101,7 @@ class SqliteTakeRepository:
         sem duplicar passagens ou eventos.
         """
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             if not self._reference_exists(connection, take.reference_id):
                 return None
 

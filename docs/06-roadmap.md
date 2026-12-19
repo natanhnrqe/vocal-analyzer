@@ -573,6 +573,47 @@ Critérios verificados nesta etapa:
       [16-biblioteca-de-referencias.md](16-biblioteca-de-referencias.md#169-verificação-manual-do-marco-213).
       Não executada neste ambiente físico; o marco não é declarado concluído sem ela.
 
+### Marco 2.14 — Auditoria técnica e funcional integrada (implementado; validação manual pendente)
+
+- A auditoria de integridade, sincronização, ciclo de vida de recursos, desempenho, erros/estados,
+  API/backend e segurança está em
+  [17-auditoria-integrada.md](17-auditoria-integrada.md).
+- Correções de robustez aplicadas sem ampliar o produto: migrações atômicas e serializadas
+  (`BEGIN IMMEDIATE`, rollback total, retry de WAL concorrente); notas+metadados+trajetória em uma
+  única transação; salvamento idempotente de execução sob bloqueio de escrita; validação estrita de
+  eventos/lacunas/ordem na captura em memória e no backend; `loadTake` que valida antes de interromper
+  reprodução/microfone; falha explícita em `onEvents`; guardas de respostas atrasadas e limpeza na
+  troca de referência no histórico; `release`/`stop` idempotentes na captura de microfone;
+  `analysis_hz` usando o frame suavizado.
+- Testes integrados e de regressão adicionados em `backend/tests/test_auditoria_integrada.py`,
+  `backend/tests/test_vocal_takes.py` e `frontend/tests/auditoriaIntegrada.test.mjs`, cobrindo os
+  20 cenários auditados, migrações legadas (v1/v2 → v4), concorrência, rollback, trajetória longa e
+  erros sem vazamento de caminhos locais.
+- Desempenho medido sem alterar o algoritmo de pitch: 10 s sintéticos ~11,4 s de análise; 180 s
+  ~93,6 s; Creep local (242,04 s, 42,7 MB) ~129,3 s de análise, 0,475 s de carga e persistência/
+  leitura da trajetória+notas abaixo de 0,25 s. O gargalo de F0 permanece documentado e não foi
+  sacrificado por otimização.
+
+Critérios verificados nesta etapa:
+
+- [x] Fluxo completo auditado da importação à exclusão em cascata, incluindo prática, salvamento
+      explícito, histórico, comparação e troca de referência.
+- [x] Integridade de notas/trajetórias, timestamps, lacunas, IDs, metadados e migrações preservada
+      sem decimação, arredondamento, correção de oitava ou alteração do pitch.
+- [x] Transações, rollback, concorrência, idempotência, cascata e compatibilidade com bancos legados
+      cobertos por testes.
+- [x] Ciclo de vida de microfone, contexto, captura, listeners, timers e sessões revisado e
+      corrigido nos caminhos de erro, descarte, troca de referência e desmontagem.
+- [x] Estados e erros explícitos, sem prender carregamentos, sem resultados inventados e sem expor
+      caminhos locais/stack traces.
+- [x] Segurança de upload/conteúdo/caminhos e consistência SQLite/arquivos verificadas.
+- [x] Testes completos, lint, typecheck, formatação e build aprovados; WAV local fora do Git e
+      alterações fora do escopo preservadas.
+- [ ] Validação manual física dos Marcos 2.9–2.14 com referência curta, longa/Creep, microfone e
+      fones, conforme roteiro em
+      [17-auditoria-integrada.md](17-auditoria-integrada.md#176-roteiro-manual-pendente-físico).
+      Não executada neste ambiente; o marco não substitui a validação física.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -595,7 +636,9 @@ trajetória vocal contínua, o Marco 2.7 estendeu a comparação, o Marco 2.8 en
 reprodução sincronizada com a captura ao vivo (T2.4) na Biblioteca e os Marcos 2.9, 2.10 e 2.11
 entregaram a revisão da execução, o histórico voluntário e a avaliação musical explicável no
 mesmo editor. O Marco 2.12 adicionou a prática por trecho com feedback e evolução, e o Marco 2.13
-refinou navegação de ocorrências, atalhos, estados e transição para revisão/salvamento. T2.5
+refinou navegação de ocorrências, atalhos, estados e transição para revisão/salvamento. O Marco
+2.14 auditou e corrigiu integridade, sincronização, recursos, desempenho, erros e segurança sem
+ampliar o produto nem alterar o pitch. T2.5
 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e
 T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 

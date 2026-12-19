@@ -153,7 +153,7 @@ class TakeObservation:
         """Frequência válida para métricas: exige o frame suavizado do detector."""
         if not self.voiced or self.state is not TakeState.TRACKING:
             return None
-        return self.raw_hz if self.raw_hz is not None else self.smoothed_hz
+        return self.smoothed_hz
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,13 +197,19 @@ class TakePass:
             raise TakeValidationError("events deve conter TakeObservation ou TakeGap.")
 
         previous_start = -1.0
+        previous_event: TakeEvent | None = None
         for event in events:
             start = (
                 event.time_seconds if isinstance(event, TakeObservation) else event.start_seconds
             )
             if start < previous_start:
                 raise TakeValidationError("Os eventos da passagem devem estar em ordem temporal.")
+            if isinstance(previous_event, TakeGap) and start < previous_event.end_seconds:
+                raise TakeValidationError(
+                    "Os eventos da passagem não podem se sobrepor a uma lacuna."
+                )
             previous_start = start
+            previous_event = event
 
         object.__setattr__(self, "events", events)
 

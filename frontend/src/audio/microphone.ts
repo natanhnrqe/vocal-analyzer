@@ -29,10 +29,15 @@ export async function captureMicrophone(
   let source: MediaStreamAudioSourceNode | undefined
   let node: AudioWorkletNode | undefined
   let stopTimer: ReturnType<typeof setTimeout> | undefined
+  let released = false
+  let stopping = false
   let fail: ((error: unknown) => void) | undefined
 
   function release() {
+    if (released) return
+    released = true
     clearTimeout(stopTimer)
+    stopTimer = undefined
     signal.removeEventListener('abort', onAbort)
     track?.removeEventListener('ended', onTrackEnded)
     stream?.getTracks().forEach((item) => item.stop())
@@ -97,6 +102,8 @@ export async function captureMicrophone(
     return {
       result: result.finally(release).then(() => encodeMonoWav(chunks, sampleRate)),
       stop() {
+        if (stopping || released) return
+        stopping = true
         recorder.port.postMessage('stop')
         stopTimer = setTimeout(
           () => fail?.(new Error('O navegador não finalizou a gravação.')),

@@ -206,6 +206,40 @@ def test_take_rejects_out_of_order_events_and_invalid_gaps() -> None:
         )
     with pytest.raises(TakeValidationError):
         TakeGap(start_seconds=0.5, end_seconds=0.5)
+    with pytest.raises(TakeValidationError):
+        TakePass(
+            events=(
+                TakeGap(start_seconds=0.2, end_seconds=0.5),
+                TakeObservation(
+                    time_seconds=0.3,
+                    raw_hz=440.0,
+                    smoothed_hz=440.0,
+                    confidence=0.9,
+                    voiced=True,
+                    state=TakeState.TRACKING,
+                ),
+            )
+        )
+    with pytest.raises(TakeValidationError):
+        TakePass(
+            events=(
+                TakeGap(start_seconds=0.2, end_seconds=0.5),
+                TakeGap(start_seconds=0.4, end_seconds=0.6),
+            )
+        )
+
+
+def test_analysis_hz_requires_the_smoothed_frame() -> None:
+    observation = TakeObservation(
+        time_seconds=0.1,
+        raw_hz=440.0,
+        smoothed_hz=441.5,
+        confidence=0.9,
+        voiced=True,
+        state=TakeState.TRACKING,
+    )
+    assert observation.display_hz == 440.0
+    assert observation.analysis_hz == 441.5
 
 
 def test_take_practice_range_must_be_complete_and_ordered() -> None:

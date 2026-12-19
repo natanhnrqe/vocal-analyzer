@@ -15,6 +15,40 @@ export function eventEnd(event: LiveEvent): number {
   return event.type === 'gap' ? event.endSeconds : event.frame.timeSeconds
 }
 
+function validateEvent(event: LiveEvent) {
+  if (event.type === 'gap') {
+    if (
+      !Number.isFinite(event.startSeconds) ||
+      !Number.isFinite(event.endSeconds) ||
+      event.startSeconds < 0 ||
+      event.endSeconds <= event.startSeconds
+    ) {
+      throw new Error('Lacuna de captura inválida.')
+    }
+    return
+  }
+  const time = event.frame.timeSeconds
+  if (!Number.isFinite(time) || time < 0) {
+    throw new Error('Timestamp de captura inválido.')
+  }
+}
+
+function validateSequence(previous: LiveEvent | undefined, next: readonly LiveEvent[]) {
+  let last = previous
+  for (const event of next) {
+    validateEvent(event)
+    if (last) {
+      if (eventTime(event) < eventTime(last)) {
+        throw new Error('Eventos de captura fora de ordem temporal.')
+      }
+      if (last.type === 'gap' && eventTime(event) < last.endSeconds) {
+        throw new Error('Evento de captura sobreposto a uma lacuna.')
+      }
+    }
+    last = event
+  }
+}
+
 export function sample(event: LiveEvent): PianoRollPitchSample {
   if (event.type === 'gap') {
     return { timeSeconds: event.startSeconds, frequencyHz: null, confidence: 0 }
@@ -72,13 +106,12 @@ export function createSongTake() {
 
   function append(next: readonly LiveEvent[]) {
     if (next.length === 0) return
+    validateSequence(pass?.at(-1), next)
     if (!pass) {
       pass = []
       passes.push(pass)
     }
     for (const event of next) {
-      const previous = pass.at(-1)
-      if (previous && eventTime(event) < eventTime(previous)) continue
       pass.push(event)
       if (!voiced) voiced = sample(event).frequencyHz !== null
     }
@@ -133,15 +166,21 @@ export function createSongTake() {
     },
     /** Substitui a captura em memória por uma execução persistida. */
     load(next: readonly (readonly LiveEvent[])[]) {
-      passes.length = 0
-      pass = null
-      voiced = false
+      const validated: LiveEvent[][] = []
+      let hasVoiced = false
       for (const events of next) {
         if (events.length === 0) continue
+        validateSequence(undefined, events)
         const copy = [...events]
-        passes.push(copy)
-        if (!voiced && copy.some((event) => sample(event).frequencyHz !== null)) voiced = true
+        validated.push(copy)
+        if (!hasVoiced && copy.some((event) => sample(event).frequencyHz !== null)) {
+          hasVoiced = true
+        }
       }
+      passes.length = 0
+      passes.push(...validated)
+      pass = null
+      voiced = hasVoiced
       version++
     },
     at(seconds: number, tolerance: number) {

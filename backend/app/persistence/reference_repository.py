@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +36,14 @@ _TRACK_SELECT = """
     FROM reference_tracks AS t
     JOIN reference_audio AS a ON a.track_id = t.id
 """
+
+_METADATA_COLUMNS = {
+    "title": "title",
+    "artist": "artist",
+    "bpm": "bpm",
+    "key_signature": "key_signature",
+    "time_signature": "time_signature",
+}
 
 
 class SqliteReferenceRepository:
@@ -175,14 +183,32 @@ class SqliteReferenceRepository:
         replace_pitch_trajectory: bool = False,
         processing_status: ProcessingStatus | None = None,
         data_source: DataSource | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> bool:
         """Substitui a sequência de notas (usado pela extração futura).
 
         Quando ``replace_pitch_trajectory`` é verdadeiro, a trajetória vocal é
         substituída na mesma transação: isso mantém notas e trajetória
         consistentes e evita que uma edição de nota apague o contorno.
+        ``metadata`` atualiza os campos editáveis da referência na mesma
+        transação, evitando notas novas com metadados antigos (ou o contrário).
         """
+        assignments = [
+            "updated_at = ?",
+            "processing_status = COALESCE(?, processing_status)",
+            "data_source = COALESCE(?, data_source)",
+        ]
+        parameters: list[object] = [updated_at.isoformat(), processing_status, data_source]
+        for field, value in (metadata or {}).items():
+            column = _METADATA_COLUMNS.get(field)
+            if column is None:
+                raise ValueError(f"Campo de metadado não suportado: {field}")
+            assignments.append(f"{column} = ?")
+            parameters.append(value)
+        parameters.append(track_id)
+
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             exists = connection.execute(
                 "SELECT 1 FROM reference_tracks WHERE id = ?", (track_id,)
             ).fetchone()
@@ -195,13 +221,8 @@ class SqliteReferenceRepository:
             if replace_pitch_trajectory:
                 self._replace_pitch_trajectory(connection, track_id, pitch_trajectory)
             connection.execute(
-                """
-                UPDATE reference_tracks
-                SET updated_at = ?, processing_status = COALESCE(?, processing_status),
-                    data_source = COALESCE(?, data_source)
-                WHERE id = ?
-                """,
-                (updated_at.isoformat(), processing_status, data_source, track_id),
+                f"UPDATE reference_tracks SET {', '.join(assignments)} WHERE id = ?",
+                parameters,
             )
         return True
 

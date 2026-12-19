@@ -605,18 +605,22 @@ export function createSongSession(options: SessionOptions) {
           },
           onEvents(events, origin) {
             if (id !== captureId || !run?.alignment) return
-            for (const aligned of alignCapturePasses(
-              events,
-              origin,
-              run,
-              run.alignment,
-              run.excerpt,
-            )) {
-              if (run.recordingPass !== aligned.pass) {
-                take.breakPass()
-                run.recordingPass = aligned.pass
+            try {
+              for (const aligned of alignCapturePasses(
+                events,
+                origin,
+                run,
+                run.alignment,
+                run.excerpt,
+              )) {
+                if (run.recordingPass !== aligned.pass) {
+                  take.breakPass()
+                  run.recordingPass = aligned.pass
+                }
+                take.append(aligned.events)
               }
-              take.append(aligned.events)
+            } catch (failure) {
+              fail(failure)
             }
           },
           onFailure: fail,
@@ -664,10 +668,11 @@ export function createSongSession(options: SessionOptions) {
     passes: readonly (readonly LiveEvent[])[],
     practiceRange: PracticeRegion | null = null,
   ) {
+    // Valida antes de interromper a reprodução: dado inválido não descarta o take atual.
+    take.load(passes)
     stopPlayback()
     disconnectMicrophone()
     scrub = null
-    take.load(passes)
     // Preserva a janela de seleção e a navegação; a identidade da captura só
     // muda ao descartar ou iniciar uma nova execução.
     publish({

@@ -201,32 +201,47 @@ MIGRATIONS: tuple[Migration, ...] = (
 
 
 def apply_migrations(connection: sqlite3.Connection) -> None:
-    """Aplica todas as migrações ainda não registradas."""
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS schema_migrations (
-            version INTEGER PRIMARY KEY,
-            description TEXT NOT NULL,
-            applied_at TEXT NOT NULL
-        )
-        """
-    )
-    applied = {
-        int(row["version"]) for row in connection.execute("SELECT version FROM schema_migrations")
-    }
+    """Aplica todas as migrações ainda não registradas em uma única transação.
 
-    for migration in MIGRATIONS:
-        if migration.version in applied:
-            continue
-        for statement in migration.sql.split(";"):
-            sql = statement.strip()
-            if sql:
-                connection.execute(sql)
+    ``BEGIN IMMEDIATE`` serializa inicializações concorrentes (inclusive entre
+    processos): a lista de versões é relida já dentro do bloqueio de escrita e
+    qualquer falha no meio de uma migração desfaz apenas o que ainda não foi
+    confirmado, sem deixar schema ou registro parciais.
+    """
+    if connection.in_transaction:
+        connection.commit()
+    connection.execute("BEGIN IMMEDIATE")
+    try:
         connection.execute(
-            "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)",
-            (
-                migration.version,
-                migration.description,
-                datetime.now(UTC).isoformat(),
-            ),
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )
+            """
         )
+        applied = {
+            int(row["version"])
+            for row in connection.execute("SELECT version FROM schema_migrations")
+        }
+
+        for migration in MIGRATIONS:
+            if migration.version in applied:
+                continue
+            for statement in migration.sql.split(";"):
+                sql = statement.strip()
+                if sql:
+                    connection.execute(sql)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)",
+                (
+                    migration.version,
+                    migration.description,
+                    datetime.now(UTC).isoformat(),
+                ),
+            )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise

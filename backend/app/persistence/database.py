@@ -9,6 +9,7 @@ funcionem.
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 
 from app.persistence.migrations import apply_migrations
@@ -27,11 +28,29 @@ def connect_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def _enable_wal(connection: sqlite3.Connection) -> None:
+    """Ativa WAL tolerando a disputa inicial entre inicializações concorrentes.
+
+    ``PRAGMA journal_mode = WAL`` não respeita ``busy_timeout`` quando outro
+    processo está alternando o arquivo para WAL; repetimos até o mesmo prazo
+    configurado para as demais esperas de escrita.
+    """
+    deadline = time.monotonic() + DEFAULT_BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error).lower() or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def initialize_database(path: Path) -> None:
     """Cria o arquivo, ativa WAL e aplica as migrações pendentes."""
     connection = connect_database(path)
     try:
-        connection.execute("PRAGMA journal_mode = WAL")
+        _enable_wal(connection)
         apply_migrations(connection)
         connection.commit()
     finally:

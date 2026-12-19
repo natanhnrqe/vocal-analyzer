@@ -577,13 +577,17 @@ class ReferenceLibraryService:
         pitch_trajectory: PitchTrajectory | None = None,
     ) -> ReferenceTrack:
         now = datetime.now(UTC)
-        updated = replace(
+        changes = metadata or {}
+        validated = replace(
             track,
-            **(metadata or {}),
+            **changes,
             note_sequence=sequence,
             processing_status=processing_status,
             data_source=data_source,
             updated_at=now,
+        )
+        validated_metadata = (
+            {field: getattr(validated, field) for field in changes} if changes else None
         )
         if not self._repository.replace_note_sequence(
             track.id,
@@ -591,9 +595,10 @@ class ReferenceLibraryService:
             updated_at=now,
             pitch_trajectory=pitch_trajectory,
             replace_pitch_trajectory=pitch_trajectory is not None,
+            processing_status=processing_status,
+            data_source=data_source,
+            metadata=validated_metadata,
         ):
-            raise ReferenceNotFound("Referência não encontrada.")
-        if not self._repository.update_metadata(updated):
             raise ReferenceNotFound("Referência não encontrada.")
         return self.get_track(track.id)
 
