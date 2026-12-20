@@ -31,6 +31,7 @@ from app.audio_engine.contracts import (
     AudioMetadata,
     PitchFrame,
 )
+from app.audio_engine.pyin import pyin
 from app.audio_engine.segmentation import SegmentationConfig, segment_notes
 
 ANALYZER_NAME: Final = "librosa.pyin"
@@ -153,7 +154,7 @@ def _estimate_frames(
     sample_rate_hz: int,
     config: PitchConfig,
 ) -> tuple[PitchFrame, ...]:
-    f0, voiced_flag, voiced_prob = librosa.pyin(
+    f0, voiced_flag, voiced_prob = pyin(
         mono,
         fmin=config.fmin_hz,
         fmax=config.fmax_hz,

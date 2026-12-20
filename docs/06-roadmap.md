@@ -614,6 +614,46 @@ Critérios verificados nesta etapa:
       [17-auditoria-integrada.md](17-auditoria-integrada.md#176-roteiro-manual-pendente-físico).
       Não executada neste ambiente; o marco não substitui a validação física.
 
+### Marco 2.15 — Otimização da extração de pitch (implementado)
+
+- Relatório completo em [18-otimizacao-extracao-pitch.md](18-otimizacao-extracao-pitch.md).
+- `backend/app/audio_engine/pyin.py` substitui apenas os laços quentes do pYIN (observações e
+  Viterbi em banda) por operações vetorizadas numericamente equivalentes, com plano de
+  transição/limiares em cache somente leitura e ponteiros de backtracking compactos.
+  `backend/app/audio_engine/pitch.py` passa a usar essa implementação mantendo o nome/versão
+  `librosa.pyin`, parâmetros, validações e contratos.
+- Equivalência bit a bit com `librosa.pyin` validada em 103 cenários (65 Hz–1046,5 Hz,
+  silêncio, ruído, baixa confiança, vibrato, transições, lacunas, resoluções, taxas de
+  amostragem, `center` e `fill_na` variados) e no WAV local do Creep (20.849 frames, 241 notas),
+  sem trocar o detector, reduzir precisão ou corrigir oitavas.
+- Interrupções (`BaseException`) durante a extração restauram o estado anterior da referência e
+  liberam o lock sem perder notas/trajetória; análises simultâneas do motor são isoladas. O
+  lock global de extração foi mantido para preservar o contrato `409 reference_extraction_busy`
+  e evitar multiplicação do pico de memória.
+- Benchmark reproduzível em `backend/evaluation/extraction_benchmark.py` (WAVs sintéticos de
+  10/60/180 s e Creep local, baseline × produção, tempos totais/por etapa, diferenças
+  analíticas, SQLite e pico de memória). Medições: 10 s 5,144 → 0,702 s (7,33×); 60 s
+  30,948 → 4,217 s (7,34×); 180 s 94,784 → 13,332 s (7,11×); Creep 131,370 → 19,949 s (6,59×),
+  com diferença analítica zero e pico de memória do processo praticamente inalterado (dominado
+  pelo YIN/autocorrelação comum).
+- Regressões novas em `backend/tests/test_pitch_optimization.py`; testes existentes, lint,
+  formatação, typecheck e build preservados.
+
+Critérios verificados nesta etapa:
+
+- [x] Tempo total/por etapa e memória medidos antes/depois no mesmo ambiente, com repetições e
+      medianas.
+- [x] Resultados analíticos bit a bit equivalentes ao baseline, sem trocar pYIN nem reduzir
+      precisão.
+- [x] Isolamento em análises simultâneas, caches imutáveis, lock e liberação/restauração em
+      falha ou interrupção cobertos por testes.
+- [x] Persistência SQLite, contratos HTTP, experiência visual da Biblioteca, lógica de prática e
+      dependências inalterados.
+- [x] Suíte completa, lint, formatação, typecheck e build aprovados; WAV do Creep fora do Git e
+      inalterado.
+- [ ] Validação manual física dos Marcos 2.9–2.15 permanece pendente por ausência de microfone
+      e fones confiáveis.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -638,7 +678,9 @@ entregaram a revisão da execução, o histórico voluntário e a avaliação mu
 mesmo editor. O Marco 2.12 adicionou a prática por trecho com feedback e evolução, e o Marco 2.13
 refinou navegação de ocorrências, atalhos, estados e transição para revisão/salvamento. O Marco
 2.14 auditou e corrigiu integridade, sincronização, recursos, desempenho, erros e segurança sem
-ampliar o produto nem alterar o pitch. T2.5
+ampliar o produto nem alterar o pitch. O Marco 2.15 otimizou exatamente os laços quentes do
+pYIN (observações e Viterbi), mantendo resultados bit a bit equivalentes e os contratos de
+persistência/concorrência. T2.5
 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e
 T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 

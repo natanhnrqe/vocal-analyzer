@@ -354,6 +354,12 @@ class ReferenceLibraryService:
             raise ReferenceExtractionError(
                 "Não foi possível extrair a melodia do áudio."
             ) from error
+        except BaseException:
+            # Interrupção/cancelamento (KeyboardInterrupt, SystemExit etc.) não
+            # pode deixar a referência presa em PROCESSING; o lock já é liberado
+            # pelo contexto de extração, e a exceção continua propagando.
+            self._restore_after_extraction_failure(track)
+            raise
 
     def compare_performance(
         self,
