@@ -654,6 +654,48 @@ Critérios verificados nesta etapa:
 - [ ] Validação manual física dos Marcos 2.9–2.15 permanece pendente por ausência de microfone
       e fones confiáveis.
 
+### Marco 2.16 — Otimização de memória do pYIN (implementado; validação manual pendente)
+
+- Relatório completo em [19-otimizacao-memoria-yin.md](19-otimizacao-memoria-yin.md).
+- Diagnóstico por estágio (`tracemalloc` + working set) mostrou que YIN/autocorrelação dominava o
+  pico e crescia com a duração: 70,64 MB em 10 s, 423,49 MB em 60 s, 1.270,46 MB em 180 s e
+  1.708,45 MB no Creep no baseline (`librosa.pyin`), ordem que a produção 2.15 ainda mantinha.
+- `backend/app/audio_engine/pyin.py` passou a processar YIN, interpolação e observações em blocos
+  de 256 frames e a consumir o Viterbi em streaming pelo mesmo bloco (`_ViterbiBlockDecoder`),
+  preservando ordem dos frames, `center`, `fill_na`, desempates e o contrato de `_viterbi_states`.
+  A soma de `voiced_prob` usa ordem sequencial (`np.add.accumulate`) para equivalência bit a bit em
+  qualquer tamanho de bloco; os arrays temporários são liberados a cada iteração. O plano de
+  transição/limiares continua em cache imutável; nenhum buffer mutável é compartilhado.
+- Lock global de extração, contrato `409 reference_extraction_busy`, restauração de estado em
+  falha/interrupção, schema SQLite, contratos HTTP, experiência visual, prática, detector em tempo
+  real, dependências e WAV local do Creep não foram alterados.
+- Equivalência bit a bit revalidada em 103 cenários sintéticos/paramétricos e no Creep completo
+  (20.849 frames, 241 notas), além de testes de blocos variados, fronteiras, baixa confiança,
+  estruturas derivadas, empates, interrupção e concorrência isolada.
+- Benchmark reproduzível em `backend/evaluation/extraction_benchmark.py` e perfil por estágio em
+  `backend/evaluation/memory_profile.py`: 2.16 manteve diferença analítica zero e reduziu tempo e
+  pico de memória do processo — 10 s: 0,702 → 0,626 s e 266,6 → 220,0 MB; 60 s: 4,217 → 3,822 s e
+  640,0 → 252,0 MB; 180 s: 13,332 → 11,587 s e 1.534,6 → 322,7 MB; Creep: 19,949 → 17,280 s e
+  2.113,9 → 660,7 MB (no Creep o pico de análise amostrado foi ~481,1 MB e o pico pós-análise de
+  660,7 MB coincide com o pico de carga/downmix anterior à análise).
+- Regressões novas em `backend/tests/test_pitch_block_optimization.py` e ajuste do teste de
+  interrupção do Viterbi em `backend/tests/test_pitch_optimization.py`.
+
+Critérios verificados nesta etapa:
+
+- [x] Diagnóstico de memória por estágio e crescimento com a duração documentados antes/depois.
+- [x] Blocos, fronteiras, `center`/`fill_na`, resoluções, taxas, empates e baixa confiança
+      validados bit a bit contra `librosa.pyin`, sem tolerâncias arbitrárias.
+- [x] Viterbi em streaming equivalente, `inplace`/`_viterbi_states` preservados e resultados
+      derivados (`analyze_pitch`, notas, MIDI, limites) iguais.
+- [x] Lock global, isolamento, liberação de buffers/estado e interrupção cobertos por testes.
+- [x] Benchmarks reproduzíveis com medianas, tempos totais/por estágio, memória, frames, carga e
+      SQLite; documentação e roadmap atualizados.
+- [x] Suíte completa, lint, formatação, typecheck e build aprovados; WAV do Creep fora do Git e
+      inalterado.
+- [ ] Validação manual física dos Marcos 2.9–2.16 permanece pendente por ausência de microfone e
+      fones confiáveis.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -680,7 +722,8 @@ refinou navegação de ocorrências, atalhos, estados e transição para revisã
 2.14 auditou e corrigiu integridade, sincronização, recursos, desempenho, erros e segurança sem
 ampliar o produto nem alterar o pitch. O Marco 2.15 otimizou exatamente os laços quentes do
 pYIN (observações e Viterbi), mantendo resultados bit a bit equivalentes e os contratos de
-persistência/concorrência. T2.5
+persistência/concorrência. O Marco 2.16 reduziu o pico de memória do pYIN com processamento em
+blocos e Viterbi em streaming, revalidando equivalência bit a bit e os contratos existentes. T2.5
 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e
 T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 

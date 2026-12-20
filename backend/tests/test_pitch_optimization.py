@@ -416,16 +416,16 @@ def test_interrupted_pyin_leaves_cache_and_later_results_intact(
 ) -> None:
     signal = _sine(220.0, seconds=0.4)
     baseline = librosa.pyin(signal, fmin=65.0, fmax=1000.0, sr=SAMPLE_RATE)
-    original_viterbi = pyin_module._viterbi_states
+    original_consume = pyin_module._ViterbiBlockDecoder.consume
 
     def interrupted(*_args, **_kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(pyin_module, "_viterbi_states", interrupted)
+    monkeypatch.setattr(pyin_module._ViterbiBlockDecoder, "consume", interrupted)
     with pytest.raises(KeyboardInterrupt):
         pyin(signal, fmin=65.0, fmax=1000.0, sr=SAMPLE_RATE)
 
-    monkeypatch.setattr(pyin_module, "_viterbi_states", original_viterbi)
+    monkeypatch.setattr(pyin_module._ViterbiBlockDecoder, "consume", original_consume)
     recovered = pyin(signal, fmin=65.0, fmax=1000.0, sr=SAMPLE_RATE)
     assert np.array_equal(recovered[0], baseline[0], equal_nan=True)
     assert np.array_equal(recovered[1], baseline[1])

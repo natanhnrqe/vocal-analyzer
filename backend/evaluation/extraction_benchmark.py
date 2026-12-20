@@ -23,6 +23,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from io import BytesIO
@@ -399,15 +400,31 @@ def _memory_worker(case: str, impl: str, creep_path: Path) -> dict[str, Any]:
         data = make_synthetic_wav(seconds)
     loaded = load_audio(BytesIO(data), SAMPLE_RATE_HZ)
     before = _peak_memory_bytes()
+    analysis_peak = before["working_set_bytes"]
+    stop_sampling = threading.Event()
+
+    def _sample_analysis_memory() -> None:
+        nonlocal analysis_peak
+        while not stop_sampling.wait(0.005):
+            current = _peak_memory_bytes()["working_set_bytes"]
+            if current is not None and (analysis_peak is None or current > analysis_peak):
+                analysis_peak = current
+
+    sampler = threading.Thread(target=_sample_analysis_memory, daemon=True)
+    sampler.start()
     start = time.perf_counter()
     stage_timings: dict[str, float] = {}
-    if impl == "baseline":
-        frames, notes = baseline_analyze(
-            loaded.samples, loaded.sample_rate_hz, timings=stage_timings
-        )
-    else:
-        result = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
-        frames, notes = result.pitch_frames, result.notes
+    try:
+        if impl == "baseline":
+            frames, notes = baseline_analyze(
+                loaded.samples, loaded.sample_rate_hz, timings=stage_timings
+            )
+        else:
+            result = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
+            frames, notes = result.pitch_frames, result.notes
+    finally:
+        stop_sampling.set()
+        sampler.join(timeout=10)
     elapsed = time.perf_counter() - start
     after = _peak_memory_bytes()
     return {
@@ -418,6 +435,7 @@ def _memory_worker(case: str, impl: str, creep_path: Path) -> dict[str, Any]:
         "notes": len(notes),
         "working_set_before_bytes": before["working_set_bytes"],
         "peak_before_analysis_bytes": before["peak_working_set_bytes"],
+        "analysis_peak_working_set_bytes": analysis_peak,
         "peak_working_set_bytes": after["peak_working_set_bytes"],
         "working_set_after_bytes": after["working_set_bytes"],
         "stage_timings_s": stage_timings,

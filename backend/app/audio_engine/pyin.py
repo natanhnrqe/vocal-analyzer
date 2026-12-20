@@ -1,15 +1,18 @@
 """pYIN com os mesmos estágios numéricos de ``librosa.pyin`` (Librosa 0.11).
 
 O detector e os parâmetros permanecem os do pYIN. Este módulo existe apenas
-para substituir dois laços Python do caminho quente por operações NumPy
-equivalentes, sem mudar contas, arredondamentos, desempates ou estado:
+para substituir os laços Python mais custosos do caminho quente por operações
+NumPy equivalentes, sem mudar contas, arredondamentos, desempates ou estado:
 
 - a probabilidade de observação usa a mesma fórmula da distribuição de
   Boltzmann do SciPy, evitando a sobrecarga de ``scipy.stats`` por frame;
 - o Viterbi explora a estrutura local da matriz de transição (banda de
   ``transition_width`` bins em dois blocos de vozeamento) e calcula o mesmo
   ``max``/``argmax`` do laço original, inclusive nos empates e nas transições
-  de probabilidade zero.
+  de probabilidade zero;
+- YIN/observações e o Viterbi são processados em blocos de frames. Cada frame
+  é independente nesses estágios, e o estado do Viterbi é consumido na mesma
+  ordem; os blocos limitam o pico de memória sem alterar nenhum valor.
 
 Não há cache mutável compartilhado: o plano de transição é imutável, marcado
 como somente leitura e indexado apenas por parâmetros determinísticos.
@@ -39,6 +42,9 @@ _SWITCH_PROB: Final = 0.01
 _NO_TROUGH_PROB: Final = 0.01
 _FILL_NA: Final = np.nan
 _PAD_MODE: Final = "constant"
+# Frames processados por bloco no YIN/observações. Cada frame é independente,
+# então o bloco só limita o pico de memória; não altera contas nem resultados.
+_FRAME_BLOCK_SIZE: Final = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,70 +185,144 @@ def _observation_probabilities(
 
     observation_probs = np.zeros((2 * n_pitch_bins, n_frames), dtype=np.float64)
     observation_probs[bin_index, frame_index] = yin_probs[yin_period, frame_index]
-    voiced_prob = np.clip(np.sum(observation_probs[:n_pitch_bins, :], axis=0, keepdims=True), 0, 1)
+    # Soma sequencial por frame na ordem dos bins. ``np.sum(..., axis=0)``
+    # muda para soma pairwise quando o bloco tem um único frame, alterando
+    # o último bit; ``np.add.accumulate`` mantém a mesma ordem do caso
+    # integral (que soma coluna a coluna) em qualquer tamanho de bloco.
+    voiced_prob = np.clip(
+        np.add.accumulate(observation_probs[:n_pitch_bins, :], axis=0)[-1:, :],
+        0,
+        1,
+    )
     observation_probs[n_pitch_bins:, :] = (1 - voiced_prob) / n_pitch_bins
     return observation_probs, voiced_prob
+
+
+class _ViterbiBlockDecoder:
+    """Viterbi em banda que consome as observações em blocos de frames.
+
+    Os ponteiros, o estado e os buffers de trabalho são alocados uma vez por
+    análise; cada bloco apenas executa os passos na mesma ordem do Viterbi
+    integral. O resultado é idêntico, inclusive nos empates.
+    """
+
+    def __init__(
+        self,
+        n_states: int,
+        n_steps: int,
+        plan: TransitionPlan,
+        p_init: np.ndarray,
+        epsilon: float,
+    ) -> None:
+        self.plan = plan
+        self.n_states = n_states
+        self.n_steps = n_steps
+        self.n_bins = plan.log_weights.shape[-1]
+        self.half_width = plan.half_width
+        self.n_offsets = 2 * self.half_width + 1
+        self.log_p_init = np.log(p_init + epsilon)
+
+        index_dtype = np.uint16 if n_states <= np.iinfo(np.uint16).max else np.uint32
+        self.state = np.zeros(n_steps, dtype=index_dtype)
+        self.ptr = np.zeros((n_steps, n_states), dtype=index_dtype)
+        self.value_prev: np.ndarray | None = None
+        self.step = 0
+
+        self.destinations = np.arange(self.n_bins, dtype=np.int64)
+        self.padded = np.full((2, self.n_bins + 2 * self.half_width), -np.inf, dtype=np.float64)
+        self.window = np.lib.stride_tricks.sliding_window_view(
+            self.padded, self.n_offsets, axis=1
+        ).transpose(0, 2, 1)
+        self.scores = np.empty((2, 2, self.n_offsets, self.n_bins), dtype=np.float64)
+        self.flat = self.scores.reshape(2, 2 * self.n_offsets, self.n_bins)
+        self.off_scores = np.empty(n_states, dtype=np.float64)
+
+    def consume(self, log_block: np.ndarray) -> None:
+        """Processa ``log_block`` com forma ``(frames_do_bloco, n_states)``."""
+        n_bins = self.n_bins
+        half_width = self.half_width
+        n_offsets = self.n_offsets
+        destinations = self.destinations
+        padded = self.padded
+        window = self.window
+        plan = self.plan
+        log_weights = plan.log_weights
+        zero_log_prob = plan.zero_log_prob
+        scores = self.scores
+        flat = self.flat
+        off_scores = self.off_scores
+        ptr = self.ptr
+        log_p_init = self.log_p_init
+        value_prev = self.value_prev
+        step = self.step
+
+        for log_col in log_block:
+            if step == 0:
+                value_prev = log_col + log_p_init
+                step += 1
+                continue
+
+            padded[:, half_width : half_width + n_bins] = value_prev.reshape(2, n_bins)
+            np.add(window[None, :, :, :], log_weights, out=scores)
+
+            best_pos = np.argmax(flat, axis=1)
+            band_best = np.take_along_axis(flat, best_pos[:, None, :], axis=1)[:, 0, :]
+            source_voicing = best_pos // n_offsets
+            offset_position = best_pos - source_voicing * n_offsets
+            band_source = (
+                source_voicing * n_bins + destinations[None, :] + offset_position - half_width
+            )
+            band_source_flat = band_source.reshape(-1)
+            band_best_flat = band_best.reshape(-1)
+
+            np.add(value_prev, zero_log_prob, out=off_scores)
+            off_index = int(np.argmax(off_scores))
+            off_value = off_scores[off_index]
+
+            choose_off = (off_value > band_best_flat) | (
+                (off_value == band_best_flat) & (off_index < band_source_flat)
+            )
+            best = np.where(choose_off, off_index, band_source_flat)
+            best_value = np.where(choose_off, off_value, band_best_flat)
+            ptr[step] = best
+            value_prev = log_col + best_value
+            step += 1
+
+        self.value_prev = value_prev
+        self.step = step
+
+    def finish(self) -> np.ndarray:
+        """Finaliza o backtracking e devolve os estados por frame."""
+        if self.step != self.n_steps:
+            raise RuntimeError("Viterbi incompleto: blocos não cobriram todos os frames.")
+        if self.value_prev is None:
+            raise RuntimeError("Viterbi sem observações.")
+        state = self.state
+        state[-1] = np.argmax(self.value_prev)
+        ptr = self.ptr
+        for step in range(self.n_steps - 2, -1, -1):
+            state[step] = ptr[step + 1, state[step + 1]]
+        return state
 
 
 def _viterbi_states(
     prob: np.ndarray,
     plan: TransitionPlan,
     p_init: np.ndarray,
+    *,
+    inplace: bool = False,
 ) -> np.ndarray:
     """Viterbi em banda com o mesmo resultado de ``librosa.sequence.viterbi``."""
     n_states, n_steps = prob.shape
-    n_bins = plan.log_weights.shape[-1]
-    half_width = plan.half_width
-    n_offsets = 2 * half_width + 1
-
     epsilon = _librosa_util.tiny(prob)
-    log_prob = np.empty_like(prob)
+    # ``inplace`` evita uma cópia do tamanho da matriz de estados quando o
+    # chamador não reutiliza ``prob`` depois do Viterbi.
+    log_prob = prob if inplace else np.empty_like(prob)
     np.add(prob, epsilon, out=log_prob)
     np.log(log_prob, out=log_prob)
-    log_prob = log_prob.T
-    log_p_init = np.log(p_init + epsilon)
-
-    index_dtype = np.uint16 if n_states <= np.iinfo(np.uint16).max else np.uint32
-    state = np.zeros(n_steps, dtype=index_dtype)
-    ptr = np.zeros((n_steps, n_states), dtype=index_dtype)
-    value_prev = log_prob[0] + log_p_init
-
-    destinations = np.arange(n_bins, dtype=np.int64)
-    padded = np.full((2, n_bins + 2 * half_width), -np.inf, dtype=np.float64)
-    window = np.lib.stride_tricks.sliding_window_view(padded, n_offsets, axis=1).transpose(0, 2, 1)
-
-    scores = np.empty((2, 2, n_offsets, n_bins), dtype=np.float64)
-    flat = scores.reshape(2, 2 * n_offsets, n_bins)
-    off_scores = np.empty(n_states, dtype=np.float64)
-
-    for step in range(1, n_steps):
-        padded[:, half_width : half_width + n_bins] = value_prev.reshape(2, n_bins)
-        np.add(window[None, :, :, :], plan.log_weights, out=scores)
-
-        best_pos = np.argmax(flat, axis=1)
-        band_best = np.take_along_axis(flat, best_pos[:, None, :], axis=1)[:, 0, :]
-        source_voicing = best_pos // n_offsets
-        offset_position = best_pos - source_voicing * n_offsets
-        band_source = source_voicing * n_bins + destinations[None, :] + offset_position - half_width
-        band_source_flat = band_source.reshape(-1)
-        band_best_flat = band_best.reshape(-1)
-
-        np.add(value_prev, plan.zero_log_prob, out=off_scores)
-        off_index = int(np.argmax(off_scores))
-        off_value = off_scores[off_index]
-
-        choose_off = (off_value > band_best_flat) | (
-            (off_value == band_best_flat) & (off_index < band_source_flat)
-        )
-        best = np.where(choose_off, off_index, band_source_flat)
-        best_value = np.where(choose_off, off_value, band_best_flat)
-        ptr[step] = best
-        value_prev = log_prob[step] + best_value
-
-    state[-1] = np.argmax(value_prev)
-    for step in range(n_steps - 2, -1, -1):
-        state[step] = ptr[step + 1, state[step + 1]]
-    return state
+    decoder = _ViterbiBlockDecoder(n_states, n_steps, plan, p_init, epsilon)
+    decoder.consume(log_prob.T)
+    return decoder.finish()
 
 
 def pyin(
@@ -257,6 +337,8 @@ def pyin(
     center: bool = True,
     fill_na: float | None = _FILL_NA,
     stage_timings: dict[str, float] | None = None,
+    stage_memory: dict[str, dict[str, int]] | None = None,
+    block_frames: int = _FRAME_BLOCK_SIZE,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Executa o mesmo pYIN de ``librosa.pyin`` com estágios vetorizados.
 
@@ -264,7 +346,50 @@ def pyin(
     parâmetros seguem os padrões do ``librosa.pyin`` 0.11. ``stage_timings``,
     quando fornecido, acumula o tempo de cada etapa (diagnóstico/benchmark);
     não participa de nenhuma conta nem de cache.
+
+    ``stage_memory``, quando fornecido e com ``tracemalloc`` ativo, registra
+    por etapa o pico alocado pelo processo Python/NumPy (``before_bytes``,
+    ``after_bytes``, ``peak_bytes`` e ``increment_peak_bytes``) sem alterar o
+    resultado. Também é apenas diagnóstico.
+
+    ``block_frames`` limita quantos frames o YIN e as observações processam
+    por vez. Como cada frame é independente nesses estágios, o tamanho do bloco
+    só muda o pico de memória e o tempo de execução; não altera nenhum valor.
     """
+    if block_frames < 1:
+        raise ValueError("block_frames deve ser positivo.")
+
+    memory_enabled = stage_memory is not None
+    if memory_enabled:
+        import tracemalloc
+
+        if not tracemalloc.is_tracing():
+            raise RuntimeError("stage_memory requer tracemalloc.start() no chamador.")
+        memory_samples: dict[str, list[tuple[int, int, int, int]]] = {}
+
+        def _memory_begin() -> int:
+            before, _peak = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            return before
+
+        def _memory_end(name: str, before: int) -> None:
+            current, peak = tracemalloc.get_traced_memory()
+            memory_samples.setdefault(name, []).append(
+                (before, current, peak, max(0, peak - before))
+            )
+
+        def _memory_store() -> None:
+            if stage_memory is None:
+                return
+            for name, samples in memory_samples.items():
+                stage_memory[name] = {
+                    "calls": len(samples),
+                    "before_bytes": min(sample[0] for sample in samples),
+                    "after_bytes": max(sample[1] for sample in samples),
+                    "peak_bytes": max(sample[2] for sample in samples),
+                    "increment_peak_bytes": max(sample[3] for sample in samples),
+                }
+
     stage_start = perf_counter() if stage_timings is not None else 0.0
 
     def _stage(name: str) -> None:
@@ -273,6 +398,9 @@ def pyin(
             now = perf_counter()
             stage_timings[name] = stage_timings.get(name, 0.0) + now - stage_start
             stage_start = now
+
+    if memory_enabled:
+        memory_mark = _memory_begin()
 
     if hop_length is None:
         hop_length = frame_length // 4
@@ -284,48 +412,120 @@ def pyin(
 
     y_frames = _librosa_util.frame(y, frame_length=frame_length, hop_length=hop_length)
     _stage("framing")
+    if memory_enabled:
+        _memory_end("framing", memory_mark)
 
     min_period = int(np.floor(sr / fmax))
     max_period = min(int(np.ceil(sr / fmin)), frame_length - 1)
-
-    yin_frames = _librosa_pitch._cumulative_mean_normalized_difference(
-        y_frames, min_period, max_period
-    )
-    parabolic_shifts = _librosa_pitch._parabolic_interpolation(yin_frames)
-    _stage("yin")
 
     thresholds, beta_probs = _threshold_prior()
 
     n_bins_per_semitone = int(np.ceil(1.0 / resolution))
     n_pitch_bins = int(np.floor(12 * n_bins_per_semitone * np.log2(fmax / fmin))) + 1
 
-    observation_probs, voiced_prob = _observation_probabilities(
-        yin_frames,
-        parabolic_shifts,
-        sr=sr,
-        thresholds=thresholds,
-        beta_probs=beta_probs,
-        min_period=min_period,
-        fmin=fmin,
-        n_pitch_bins=n_pitch_bins,
-        n_bins_per_semitone=n_bins_per_semitone,
-    )
-    _stage("observations")
-
     max_semitones_per_frame = round(_MAX_TRANSITION_RATE * 12 * hop_length / sr)
     transition_width = max_semitones_per_frame * n_bins_per_semitone + 1
+    if memory_enabled:
+        memory_mark = _memory_begin()
+    if stage_timings is not None:
+        stage_start = perf_counter()
     plan = _transition_plan(n_pitch_bins, transition_width, _SWITCH_PROB)
     p_init = np.ones(2 * n_pitch_bins) / (2 * n_pitch_bins)
     _stage("transition_plan")
-    states = _viterbi_states(observation_probs, plan, p_init)
-    _stage("viterbi")
+    if memory_enabled:
+        _memory_end("transition_plan", memory_mark)
 
+    n_states = 2 * n_pitch_bins
+    n_frames = y_frames.shape[1]
+    voiced_prob = np.empty((1, n_frames), dtype=np.float64)
+    epsilon = _librosa_util.tiny(0.0)
+    if memory_enabled:
+        memory_mark = _memory_begin()
+    if stage_timings is not None:
+        setup_start = perf_counter()
+    decoder = _ViterbiBlockDecoder(n_states, n_frames, plan, p_init, epsilon)
+    if memory_enabled:
+        _memory_end("viterbi", memory_mark)
+    if stage_timings is not None:
+        stage_timings["viterbi"] = stage_timings.get("viterbi", 0.0) + perf_counter() - setup_start
+
+    for start in range(0, n_frames, block_frames):
+        stop = min(start + block_frames, n_frames)
+        if memory_enabled:
+            memory_mark = _memory_begin()
+        if stage_timings is not None:
+            yin_start = perf_counter()
+        block_yin = _librosa_pitch._cumulative_mean_normalized_difference(
+            y_frames[:, start:stop], min_period, max_period
+        )
+        block_shifts = _librosa_pitch._parabolic_interpolation(block_yin)
+        if memory_enabled:
+            _memory_end("yin", memory_mark)
+        if stage_timings is not None:
+            now = perf_counter()
+            stage_timings["yin"] = stage_timings.get("yin", 0.0) + now - yin_start
+            observations_start = now
+
+        if memory_enabled:
+            memory_mark = _memory_begin()
+        block_observation_probs, block_voiced_prob = _observation_probabilities(
+            block_yin,
+            block_shifts,
+            sr=sr,
+            thresholds=thresholds,
+            beta_probs=beta_probs,
+            min_period=min_period,
+            fmin=fmin,
+            n_pitch_bins=n_pitch_bins,
+            n_bins_per_semitone=n_bins_per_semitone,
+        )
+        del block_yin, block_shifts
+        voiced_prob[:, start:stop] = block_voiced_prob
+        del block_voiced_prob
+        if memory_enabled:
+            _memory_end("observations", memory_mark)
+        if stage_timings is not None:
+            now = perf_counter()
+            stage_timings["observations"] = (
+                stage_timings.get("observations", 0.0) + now - observations_start
+            )
+            viterbi_start = now
+
+        if memory_enabled:
+            memory_mark = _memory_begin()
+        np.add(block_observation_probs, epsilon, out=block_observation_probs)
+        np.log(block_observation_probs, out=block_observation_probs)
+        decoder.consume(block_observation_probs.T)
+        del block_observation_probs
+        if memory_enabled:
+            _memory_end("viterbi", memory_mark)
+        if stage_timings is not None:
+            stage_timings["viterbi"] = (
+                stage_timings.get("viterbi", 0.0) + perf_counter() - viterbi_start
+            )
+
+    if memory_enabled:
+        memory_mark = _memory_begin()
+    if stage_timings is not None:
+        finish_start = perf_counter()
+    states = decoder.finish()
+    if memory_enabled:
+        _memory_end("viterbi", memory_mark)
+    if stage_timings is not None:
+        stage_timings["viterbi"] = stage_timings.get("viterbi", 0.0) + perf_counter() - finish_start
+        stage_start = perf_counter()
+
+    if memory_enabled:
+        memory_mark = _memory_begin()
     freqs = fmin * 2 ** (np.arange(n_pitch_bins) / (12 * n_bins_per_semitone))
     f0 = freqs[states % n_pitch_bins]
     voiced_flag = states < n_pitch_bins
     if fill_na is not None:
         f0[~voiced_flag] = fill_na
     _stage("output")
+    if memory_enabled:
+        _memory_end("output", memory_mark)
+        _memory_store()
     return f0, voiced_flag, voiced_prob[0]
 
 
