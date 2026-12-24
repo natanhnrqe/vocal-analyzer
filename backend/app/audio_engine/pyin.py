@@ -22,6 +22,7 @@ Resultados devem ser idênticos a ``librosa.pyin`` (mesma versão fixada no
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from time import perf_counter
@@ -45,6 +46,12 @@ _PAD_MODE: Final = "constant"
 # Frames processados por bloco no YIN/observações. Cada frame é independente,
 # então o bloco só limita o pico de memória; não altera contas nem resultados.
 _FRAME_BLOCK_SIZE: Final = 256
+
+#: Verificador cooperativo de cancelamento. Deve levantar uma exceção para
+#: interromper; o pYIN não captura nem altera a exceção.
+CancelCheck = Callable[[], None]
+#: Relato de progresso real: (etapa, frames concluídos, total de frames).
+ProgressCallback = Callable[[str, int | None, int | None], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,17 +298,23 @@ class _ViterbiBlockDecoder:
         self.value_prev = value_prev
         self.step = step
 
-    def finish(self) -> np.ndarray:
+    def finish(self, cancel_check: CancelCheck | None = None) -> np.ndarray:
         """Finaliza o backtracking e devolve os estados por frame."""
         if self.step != self.n_steps:
             raise RuntimeError("Viterbi incompleto: blocos não cobriram todos os frames.")
         if self.value_prev is None:
             raise RuntimeError("Viterbi sem observações.")
+        if cancel_check is not None:
+            cancel_check()
         state = self.state
         state[-1] = np.argmax(self.value_prev)
         ptr = self.ptr
         for step in range(self.n_steps - 2, -1, -1):
             state[step] = ptr[step + 1, state[step + 1]]
+            # O backtracking é linear no número de frames; verificar de tempos
+            # em tempos mantém a interrupção cooperativa sem alterar o estado.
+            if cancel_check is not None and (step & 0x3FF) == 0:
+                cancel_check()
         return state
 
 
@@ -339,6 +352,8 @@ def pyin(
     stage_timings: dict[str, float] | None = None,
     stage_memory: dict[str, dict[str, int]] | None = None,
     block_frames: int = _FRAME_BLOCK_SIZE,
+    cancel_check: CancelCheck | None = None,
+    progress: ProgressCallback | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Executa o mesmo pYIN de ``librosa.pyin`` com estágios vetorizados.
 
@@ -355,9 +370,24 @@ def pyin(
     ``block_frames`` limita quantos frames o YIN e as observações processam
     por vez. Como cada frame é independente nesses estágios, o tamanho do bloco
     só muda o pico de memória e o tempo de execução; não altera nenhum valor.
+
+    ``cancel_check`` e ``progress`` são opcionais e apenas observam o andamento:
+    o verificador é chamado entre blocos/etapas e pode levantar uma exceção
+    para interromper cooperativamente; o relato recebe a etapa atual e os
+    frames já consumidos/totais. Nenhum dos dois altera contas ou resultados.
     """
     if block_frames < 1:
         raise ValueError("block_frames deve ser positivo.")
+
+    def _check_cancelled() -> None:
+        if cancel_check is not None:
+            cancel_check()
+
+    def _report(stage: str, completed: int | None, total: int | None) -> None:
+        if progress is not None:
+            progress(stage, completed, total)
+
+    _check_cancelled()
 
     memory_enabled = stage_memory is not None
     if memory_enabled:
@@ -414,6 +444,7 @@ def pyin(
     _stage("framing")
     if memory_enabled:
         _memory_end("framing", memory_mark)
+    _check_cancelled()
 
     min_period = int(np.floor(sr / fmax))
     max_period = min(int(np.ceil(sr / fmin)), frame_length - 1)
@@ -448,13 +479,16 @@ def pyin(
         _memory_end("viterbi", memory_mark)
     if stage_timings is not None:
         stage_timings["viterbi"] = stage_timings.get("viterbi", 0.0) + perf_counter() - setup_start
+    _check_cancelled()
 
     for start in range(0, n_frames, block_frames):
+        _check_cancelled()
         stop = min(start + block_frames, n_frames)
         if memory_enabled:
             memory_mark = _memory_begin()
         if stage_timings is not None:
             yin_start = perf_counter()
+        _report("yin", start, n_frames)
         block_yin = _librosa_pitch._cumulative_mean_normalized_difference(
             y_frames[:, start:stop], min_period, max_period
         )
@@ -466,6 +500,8 @@ def pyin(
             stage_timings["yin"] = stage_timings.get("yin", 0.0) + now - yin_start
             observations_start = now
 
+        _check_cancelled()
+        _report("observations", start, n_frames)
         if memory_enabled:
             memory_mark = _memory_begin()
         block_observation_probs, block_voiced_prob = _observation_probabilities(
@@ -491,6 +527,8 @@ def pyin(
             )
             viterbi_start = now
 
+        _check_cancelled()
+        _report("viterbi", start, n_frames)
         if memory_enabled:
             memory_mark = _memory_begin()
         np.add(block_observation_probs, epsilon, out=block_observation_probs)
@@ -503,17 +541,20 @@ def pyin(
             stage_timings["viterbi"] = (
                 stage_timings.get("viterbi", 0.0) + perf_counter() - viterbi_start
             )
+        _report("viterbi", stop, n_frames)
 
     if memory_enabled:
         memory_mark = _memory_begin()
     if stage_timings is not None:
         finish_start = perf_counter()
-    states = decoder.finish()
+    _check_cancelled()
+    states = decoder.finish(cancel_check)
     if memory_enabled:
         _memory_end("viterbi", memory_mark)
     if stage_timings is not None:
         stage_timings["viterbi"] = stage_timings.get("viterbi", 0.0) + perf_counter() - finish_start
         stage_start = perf_counter()
+    _check_cancelled()
 
     if memory_enabled:
         memory_mark = _memory_begin()

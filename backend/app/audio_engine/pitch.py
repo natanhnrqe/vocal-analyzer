@@ -31,7 +31,7 @@ from app.audio_engine.contracts import (
     AudioMetadata,
     PitchFrame,
 )
-from app.audio_engine.pyin import pyin
+from app.audio_engine.pyin import CancelCheck, ProgressCallback, pyin
 from app.audio_engine.segmentation import SegmentationConfig, segment_notes
 
 ANALYZER_NAME: Final = "librosa.pyin"
@@ -153,6 +153,9 @@ def _estimate_frames(
     mono: np.ndarray,
     sample_rate_hz: int,
     config: PitchConfig,
+    *,
+    cancel_check: CancelCheck | None = None,
+    progress: ProgressCallback | None = None,
 ) -> tuple[PitchFrame, ...]:
     f0, voiced_flag, voiced_prob = pyin(
         mono,
@@ -164,7 +167,11 @@ def _estimate_frames(
         resolution=config.resolution_semitones,
         center=config.center,
         fill_na=np.nan,
+        cancel_check=cancel_check,
+        progress=progress,
     )
+    if cancel_check is not None:
+        cancel_check()
 
     times = _frame_times(len(f0), sample_rate_hz, config)
     frames: list[PitchFrame] = []
@@ -193,16 +200,26 @@ def estimate_pitch(
     signal: np.ndarray,
     sample_rate_hz: int,
     config: PitchConfig | None = None,
+    *,
+    cancel_check: CancelCheck | None = None,
+    progress: ProgressCallback | None = None,
 ) -> tuple[PitchFrame, ...]:
     """Estima F0 ao longo do sinal e retorna um frame por janela.
 
-    Não segmenta notas e não descarta frames sem pitch.
+    Não segmenta notas e não descarta frames sem pitch. ``cancel_check`` e
+    ``progress`` são opcionais e não alteram o resultado.
     """
     mono, _channels = _prepare_signal(signal, sample_rate_hz)
     sample_rate = _validate_sample_rate(sample_rate_hz)
     effective_config = config or PitchConfig()
     _validate_config_for_sample_rate(effective_config, sample_rate)
-    return _estimate_frames(mono, sample_rate, effective_config)
+    return _estimate_frames(
+        mono,
+        sample_rate,
+        effective_config,
+        cancel_check=cancel_check,
+        progress=progress,
+    )
 
 
 def analyze_pitch(
@@ -212,10 +229,13 @@ def analyze_pitch(
     config: PitchConfig | None = None,
     segmentation_config: SegmentationConfig | None = None,
     analysis_id: str | None = None,
+    cancel_check: CancelCheck | None = None,
+    progress: ProgressCallback | None = None,
 ) -> AnalysisResult:
     """Executa a análise de pitch, segmenta notas e monta um :class:`AnalysisResult`.
 
     ``notes`` deriva dos frames; o contorno original permanece intacto.
+    ``cancel_check`` e ``progress`` são opcionais e não alteram o resultado.
     """
     mono, channels = _prepare_signal(signal, sample_rate_hz)
     sample_rate = _validate_sample_rate(sample_rate_hz)
@@ -223,9 +243,23 @@ def analyze_pitch(
     _validate_config_for_sample_rate(effective_config, sample_rate)
     effective_segmentation = segmentation_config or SegmentationConfig()
 
-    frames = _estimate_frames(mono, sample_rate, effective_config)
+    frames = _estimate_frames(
+        mono,
+        sample_rate,
+        effective_config,
+        cancel_check=cancel_check,
+        progress=progress,
+    )
+    if cancel_check is not None:
+        cancel_check()
+    if progress is not None:
+        progress("segmenting", None, None)
+    if cancel_check is not None:
+        cancel_check()
     duration_seconds = mono.size / sample_rate
     notes = segment_notes(frames, effective_segmentation)
+    if cancel_check is not None:
+        cancel_check()
 
     warnings: list[str] = []
     if duration_seconds < effective_config.frame_length / sample_rate:

@@ -58,6 +58,13 @@ class ReferenceExtractionError(ReferenceError):
         self.code = code
 
 
+class ReferenceExtractionCancelled(ReferenceExtractionError):
+    """Análise interrompida cooperativamente após pedido explícito de cancelamento."""
+
+    def __init__(self, message: str = "A análise da referência foi cancelada.") -> None:
+        super().__init__(message, code="reference_extraction_cancelled")
+
+
 class ReferenceComparisonError(ReferenceError):
     """Falha ao comparar uma execução com as notas da referência."""
 

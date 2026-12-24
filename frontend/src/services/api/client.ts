@@ -82,8 +82,22 @@ async function performRequest(
   timeoutMs: number,
 ): Promise<Response> {
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  const externalSignal = init.signal ?? undefined
+  let timedOut = false
+  const timeoutId = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
   const headers = new Headers(init.headers)
+  const onExternalAbort = () => controller.abort()
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
 
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json')
@@ -106,7 +120,15 @@ async function performRequest(
       throw error
     }
 
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (externalSignal?.aborted) {
+      throw new ApiError('A requisição foi cancelada.', 0, 'aborted')
+    }
+
+    if (
+      timedOut ||
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error instanceof Error && error.name === 'AbortError')
+    ) {
       throw new ApiError(
         'A API demorou demais para responder. Verifique se o backend está em execução.',
         0,
@@ -121,7 +143,13 @@ async function performRequest(
     )
   } finally {
     clearTimeout(timeoutId)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
+}
+
+/** Indica que a requisição foi abortada pelo chamador (não é falha de rede). */
+export function isApiAbort(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'aborted'
 }
 
 /**

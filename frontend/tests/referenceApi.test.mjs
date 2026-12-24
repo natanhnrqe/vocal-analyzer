@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  cancelReferenceProcessing,
   compareReferencePerformance,
   createReference,
   deleteReference,
   deleteReferenceNote,
   extractReferenceNotes,
   getReference,
+  getReferenceStatus,
   importReferenceMidi,
   listReferences,
   referenceAudioUrl,
@@ -14,6 +16,7 @@ import {
   updateReference,
   updateReferenceNote,
 } from '../src/services/api/references.ts'
+import { ApiError, apiRequest, isApiAbort } from '../src/services/api/client.ts'
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -164,6 +167,114 @@ test('extrai, atualiza, remove e revisa notas', async () => {
       midi: 62,
       start_seconds: 0.1,
       end_seconds: 0.4,
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('consulta estado/progresso e solicita cancelamento idempotente', async () => {
+  const original = globalThis.fetch
+  const calls = []
+  const canceled = {
+    processing_status: 'cancelling',
+    data_source: 'audio_extraction',
+    updated_at: '2026-12-23T12:00:02Z',
+    progress: {
+      stage: 'viterbi',
+      completed_frames: 512,
+      total_frames: 1024,
+      started_at: '2026-12-23T12:00:00Z',
+      updated_at: '2026-12-23T12:00:02Z',
+      cancel_requested: true,
+    },
+  }
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET' })
+    return jsonResponse(canceled)
+  }
+
+  try {
+    const snapshot = await getReferenceStatus('track/1')
+    const result = await cancelReferenceProcessing('track/1')
+
+    assert.equal(snapshot.progress?.stage, 'viterbi')
+    assert.equal(result.progress?.cancel_requested, true)
+    assert.deepEqual(calls, [
+      { url: 'http://localhost:8000/references/track%2F1/status', method: 'GET' },
+      { url: 'http://localhost:8000/references/track%2F1/cancel', method: 'POST' },
+    ])
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('aborte externo cancela a requisição e não é confundido com timeout', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener(
+        'abort',
+        () => reject(new DOMException('aborted', 'AbortError')),
+        { once: true },
+      )
+    })
+
+  try {
+    const controller = new AbortController()
+    const pending = getReference('track-1', { signal: controller.signal })
+    controller.abort()
+    await assert.rejects(pending, (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.code, 'aborted')
+      assert.equal(isApiAbort(error), true)
+      return true
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('traduz erro HTTP da API preservando status e code', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = async () =>
+    jsonResponse(
+      { error: { code: 'reference_extraction_busy', message: 'Análise em andamento.' } },
+      409,
+    )
+
+  try {
+    await assert.rejects(getReference('track-1'), (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, 409)
+      assert.equal(error.code, 'reference_extraction_busy')
+      assert.equal(error.message, 'Análise em andamento.')
+      assert.equal(isApiAbort(error), false)
+      return true
+    })
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('timeout real da requisição não é confundido com cancelamento externo', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener(
+        'abort',
+        () => reject(new DOMException('aborted', 'AbortError')),
+        { once: true },
+      )
+    })
+
+  try {
+    await assert.rejects(apiRequest('/references', {}, 5), (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, 0)
+      assert.equal(error.code, 'timeout')
+      assert.equal(isApiAbort(error), false)
+      return true
     })
   } finally {
     globalThis.fetch = original

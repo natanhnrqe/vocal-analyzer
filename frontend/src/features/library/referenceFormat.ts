@@ -48,6 +48,10 @@ export function statusLabel(status: ProcessingStatus): string {
       return 'Pendente'
     case 'processing':
       return 'Processando'
+    case 'cancelling':
+      return 'Cancelando'
+    case 'cancelled':
+      return 'Cancelada'
     case 'completed':
       return 'Concluída'
     case 'failed':

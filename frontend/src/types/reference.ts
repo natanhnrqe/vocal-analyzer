@@ -2,7 +2,18 @@
 
 export type DataSource = 'midi_import' | 'audio_extraction' | 'manual' | 'external'
 
-export type ProcessingStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'needs_review'
+export type ProcessingStatus =
+  'pending' | 'processing' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'needs_review'
+
+export type ProcessingStage =
+  | 'decoding'
+  | 'preparing'
+  | 'yin'
+  | 'observations'
+  | 'viterbi'
+  | 'segmenting'
+  | 'persisting'
+  | 'finalizing'
 
 export type ValidationState = 'unvalidated' | 'needs_review' | 'reviewed'
 
@@ -57,6 +68,24 @@ export interface ReferenceTrackSummary {
 
 export interface ReferenceTrackDetail extends ReferenceTrackSummary {
   note_sequence: ReferenceNoteSequence | null
+}
+
+/** Progresso real do job ativo; quadros só existem quando o algoritmo os conhece. */
+export interface ReferenceProgress {
+  stage: ProcessingStage
+  completed_frames: number | null
+  total_frames: number | null
+  started_at: string
+  updated_at: string
+  cancel_requested: boolean
+}
+
+/** Resposta de GET/POST de status da referência. */
+export interface ReferenceStatus {
+  processing_status: ProcessingStatus
+  data_source: DataSource
+  updated_at: string
+  progress: ReferenceProgress | null
 }
 
 /** Uma amostra do contorno de F0; `frequency_hz` nulo é uma lacuna. */

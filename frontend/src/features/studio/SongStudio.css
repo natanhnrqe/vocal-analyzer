@@ -226,6 +226,27 @@
   color: #ffadba;
 }
 
+.studio-processing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.studio-processing__text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.studio-processing__detail {
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+
 .studio-settings > p,
 .studio-guide-prompt > span {
   flex: 1 1 230px;

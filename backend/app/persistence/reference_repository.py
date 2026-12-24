@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -130,6 +130,19 @@ class SqliteReferenceRepository:
             ).fetchone()
         return row is not None
 
+    def list_ids_by_status(self, statuses: Iterable[ProcessingStatus]) -> list[str]:
+        """Lista apenas IDs com os estados informados, sem materializar tracks."""
+        values = sorted({str(status) for status in statuses})
+        if not values:
+            return []
+        placeholders = ", ".join("?" for _ in values)
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT id FROM reference_tracks WHERE processing_status IN ({placeholders})",
+                values,
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
     def get_note_sequence(self, track_id: str) -> ReferenceNoteSequence | None:
         with self._connection() as connection:
             return self._load_note_sequence(connection, track_id)
@@ -184,6 +197,7 @@ class SqliteReferenceRepository:
         processing_status: ProcessingStatus | None = None,
         data_source: DataSource | None = None,
         metadata: Mapping[str, object] | None = None,
+        cancel_check: Callable[[], None] | None = None,
     ) -> bool:
         """Substitui a sequência de notas (usado pela extração futura).
 
@@ -192,6 +206,8 @@ class SqliteReferenceRepository:
         consistentes e evita que uma edição de nota apague o contorno.
         ``metadata`` atualiza os campos editáveis da referência na mesma
         transação, evitando notas novas com metadados antigos (ou o contrário).
+        ``cancel_check`` é opcional; se levantar, a transação é desfeita sem
+        gravação parcial.
         """
         assignments = [
             "updated_at = ?",
@@ -209,6 +225,8 @@ class SqliteReferenceRepository:
 
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if cancel_check is not None:
+                cancel_check()
             exists = connection.execute(
                 "SELECT 1 FROM reference_tracks WHERE id = ?", (track_id,)
             ).fetchone()
@@ -224,12 +242,22 @@ class SqliteReferenceRepository:
                 f"UPDATE reference_tracks SET {', '.join(assignments)} WHERE id = ?",
                 parameters,
             )
+            if cancel_check is not None:
+                cancel_check()
         return True
 
-    def replace_pitch_trajectory(self, track_id: str, trajectory: PitchTrajectory) -> bool:
+    def replace_pitch_trajectory(
+        self,
+        track_id: str,
+        trajectory: PitchTrajectory,
+        *,
+        cancel_check: Callable[[], None] | None = None,
+    ) -> bool:
         """Grava a análise de F0 sem alterar a sequência nem o estado da referência."""
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if cancel_check is not None:
+                cancel_check()
             if (
                 connection.execute(
                     "SELECT 1 FROM reference_tracks WHERE id = ?", (track_id,)
@@ -238,6 +266,8 @@ class SqliteReferenceRepository:
             ):
                 return False
             self._replace_pitch_trajectory(connection, track_id, trajectory)
+            if cancel_check is not None:
+                cancel_check()
         return True
 
     def _replace_pitch_trajectory(

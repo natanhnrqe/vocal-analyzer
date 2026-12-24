@@ -20,10 +20,6 @@ from research.pitch_benchmark.real_audio import (
     run_singing,
 )
 
-
-
-
-
 BACKEND = Path(__file__).resolve().parents[1]
 ANNOTATION_PATH = BACKEND / "research/pitch_benchmark/data/singing_annotations.json"
 ANNOTATION = SingingAnnotation.from_json(ANNOTATION_PATH)

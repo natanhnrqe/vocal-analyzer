@@ -696,6 +696,54 @@ Critérios verificados nesta etapa:
 - [ ] Validação manual física dos Marcos 2.9–2.16 permanece pendente por ausência de microfone e
       fones confiáveis.
 
+### Marco 2.17 — Processamento e importação na Biblioteca (implementado; validação manual pendente)
+
+- Relatório completo em [20-processamento-biblioteca.md](20-processamento-biblioteca.md).
+- Fluxo de importação/análise auditado de ponta a ponta (seleção, upload, validação,
+  decodificação, preparação, pYIN/observações/Viterbi, segmentação, persistência, UI e editor).
+- Estados explícitos e coerentes: `pending` ocioso persistido, `uploading` apenas no frontend,
+  `processing`, `cancelling`, `cancelled`, `completed`, `failed` e `needs_review`; `queued` não é
+  emitido por não existir fila real. Tabela de transições em
+  `backend/app/reference/processing.py`, com repetição idempotente e bloqueio de fabricação de
+  estados de análise via `PUT /status`.
+- Progresso real por etapas (`decoding`, `preparing`, `yin`, `observations`, `viterbi`,
+  `segmenting`, `persisting`, `finalizing`) com quadros, tempo decorrido, throttling de 0,1 s e
+  sem percentuais inventados; exposto em `GET /references/{id}/status`.
+- Cancelamento explícito e idempotente em `POST /references/{id}/cancel`, cooperativo entre
+  blocos do pYIN e no encerramento, sem encerramento forçado de threads, sem gravação parcial,
+  restrito à referência solicitada e protegido contra mutações concorrentes na mesma referência
+  (`409 reference_extraction_busy`). Lock global mantido.
+- Recuperação lazy pós-reinício a partir do estado persistido (`CANCELLING` órfão → `CANCELLED`;
+  `PROCESSING` com notas → `COMPLETED`/`NEEDS_REVIEW`; sem notas → `FAILED`), rollback atômico e
+  tratamento de falhas em todas as etapas e no SQLite.
+- Frontend com módulo puro de fases/progresso/respostas fora de ordem, polling de 1 s com descarte
+  de respostas antigas, `AbortController` ao trocar de referência/desmontar, cancelamento de
+  upload, botão de cancelar com estado e tempo, e comunicação discreta preservando a identidade
+  visual.
+- Testes novos em `backend/tests/test_reference_processing.py` (66 testes) e
+  `frontend/tests/processingState.test.mjs`, `referenceApi.test.mjs` e `referenceFormat.test.mjs`.
+- Benchmarks do Marco 2.16 reexecutados nos cenários de 10/60/180 s e Creep, com equivalência
+  analítica bit a bit e sem regressão material (10 s 0,645 s/220,4 MB; 60 s 3,878 s/251,5 MB;
+  180 s 12,034 s/322,7 MB; Creep 17,631 s/661,2 MB, ~480,4 MB na análise).
+
+Critérios verificados nesta etapa:
+
+- [x] Fluxo completo mapeado antes das alterações e estados coerentes entre backend e frontend.
+- [x] Progresso real por etapa, sem percentuais inventados e com atualizações controladas.
+- [x] Cancelamento seguro, idempotente, isolado por referência e sem gravação parcial, incluindo
+      cancelamento por etapa e próximo da conclusão.
+- [x] Recuperação pós-reinício e consistência sob falhas de decodificação, análise, segmentação e
+      SQLite, com respostas repetidas/atrasadas tratadas.
+- [x] Interface responsiva com descarte de respostas antigas, limpeza ao desmontar/trocar de
+      referência e preservação visual.
+- [x] Testes determinísticos de transições, progresso, cancelamento, falhas, recuperação,
+      duplicidade, isolamento, HTTP e UI; equivalência bit a bit dos benchmarks do Marco 2.16
+      revalidada.
+- [x] Backend e frontend completos, lint, formatação, typecheck e build aprovados; WAV do Creep
+      fora do Git e inalterado.
+- [ ] Validação manual física dos Marcos 2.9–2.17 permanece pendente por ausência de microfone e
+      fones confiáveis.
+
 ### Tarefas técnicas
 
 | ID | Tarefa | Depende de |
@@ -723,7 +771,9 @@ refinou navegação de ocorrências, atalhos, estados e transição para revisã
 ampliar o produto nem alterar o pitch. O Marco 2.15 otimizou exatamente os laços quentes do
 pYIN (observações e Viterbi), mantendo resultados bit a bit equivalentes e os contratos de
 persistência/concorrência. O Marco 2.16 reduziu o pico de memória do pYIN com processamento em
-blocos e Viterbi em streaming, revalidando equivalência bit a bit e os contratos existentes. T2.5
+blocos e Viterbi em streaming, revalidando equivalência bit a bit e os contratos existentes; o
+Marco 2.17 auditou e aprimorou o fluxo de importação/análise de referências com estados
+explícitos, progresso real, cancelamento cooperativo e recuperação pós-reinício. T2.5
 continua parcial: o alinhamento é um deslocamento global estimado, ainda sem onsets/DTW. T2.11 e
 T2.12 continuam pendentes por decisão de escopo (sem Demucs nesta fase).
 

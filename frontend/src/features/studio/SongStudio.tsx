@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  cancelReferenceProcessing,
   extractReferenceNotes,
   extractReferencePitchTrajectory,
   getReference,
   getReferencePitchTrajectory,
+  getReferenceStatus,
   getReferenceTake,
   referenceAudioUrl,
   type ReferenceVocalSource,
 } from '../../services/api/references'
+import { ApiError, isApiAbort } from '../../services/api/client'
 import type { ReferencePitchTrajectory, ReferenceTrackDetail } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
 import { ReferenceDetail } from '../library/ReferenceDetail'
@@ -17,6 +20,15 @@ import {
   type PianoRollNote,
   type PianoRollPitchSample,
 } from '../library/pianoRollModel'
+import {
+  applyStatusResponse,
+  elapsedSecondsSince,
+  formatElapsedSeconds,
+  initialStatusView,
+  isProcessingActive,
+  progressDescription,
+  type StatusViewState,
+} from '../library/processingState'
 import { firstPhraseTime } from '../library/referenceBlobs'
 import { ReferenceVocalForm } from './ReferenceVocalForm'
 import { StudioIcon } from './StudioIcon'
@@ -35,6 +47,7 @@ import { useSongSession } from './useSongSession'
 import { useTakeHistory } from './useTakeHistory'
 
 const NO_SAMPLES: PianoRollPitchSample[] = []
+const STATUS_POLL_MS = 1000
 
 /** Token de idempotência para reenvios do mesmo salvamento. */
 function createClientToken() {
@@ -68,39 +81,110 @@ export function SongStudio({ detail, onUpdated, onDeleted }: SongStudioProps) {
     samples: PianoRollPitchSample[]
     error?: string
   }>()
+  const [statusView, setStatusView] = useState<StatusViewState>(() =>
+    initialStatusView(detail.processing_status, detail.updated_at),
+  )
+  const statusViewRef = useRef(statusView)
+  const statusTokenRef = useRef(0)
+  const cancelRequestedRef = useRef(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [analysisStartedAt, setAnalysisStartedAt] = useState<number | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const mountedRef = useRef(true)
+  const actionControllerRef = useRef<AbortController | null>(null)
+  const cancelControllerRef = useRef<AbortController | null>(null)
   const key = [detail.id, detail.note_sequence?.created_at, trajectoryRequest].join(':')
+  const processingActive = extracting || isProcessingActive(detail.processing_status)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      actionControllerRef.current?.abort()
+      cancelControllerRef.current?.abort()
+    }
+  }, [])
+
+  function commitStatus(token: number, result: Parameters<typeof applyStatusResponse>[2]) {
+    const current = statusViewRef.current
+    const next = applyStatusResponse(current, token, result)
+    if (next === current) return
+    statusViewRef.current = next
+    setStatusView(next)
+  }
 
   useEffect(() => {
     let active = true
-    void getReferencePitchTrajectory(detail.id).then(
+    const controller = new AbortController()
+    void getReferencePitchTrajectory(detail.id, { signal: controller.signal }).then(
       (result) => {
         if (active) setTrajectory({ key, samples: pitchSamples(result) })
       },
       (failure: unknown) => {
-        if (active) setTrajectory({ key, samples: NO_SAMPLES, error: errorMessage(failure) })
+        if (!active || isApiAbort(failure)) return
+        setTrajectory({ key, samples: NO_SAMPLES, error: errorMessage(failure) })
       },
     )
     return () => {
       active = false
+      controller.abort()
     }
   }, [detail.id, key])
 
   useEffect(() => {
-    if (detail.processing_status !== 'processing' || extracting) return
+    if (!processingActive) return
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [processingActive])
+
+  useEffect(() => {
+    if (!processingActive) return
     let active = true
-    const poll = window.setInterval(() => {
-      void getReference(detail.id).then(
-        (result) => {
-          if (active && result.processing_status !== 'processing') onUpdated(result)
+    const controller = new AbortController()
+    let timer: number | undefined
+    const detailStatus = detail.processing_status
+
+    const refreshDetail = () => {
+      void getReference(detail.id, { signal: controller.signal }).then(
+        (updated) => {
+          if (active) onUpdated(updated)
         },
-        () => {},
+        () => {
+          // O próximo ciclo tenta novamente se o estado persistido continuar diferente.
+        },
       )
-    }, 3000)
+    }
+
+    const poll = async () => {
+      const token = ++statusTokenRef.current
+      try {
+        const result = await getReferenceStatus(detail.id, { signal: controller.signal })
+        if (!active) return
+        const regressedDuringCancel =
+          cancelRequestedRef.current &&
+          result.processing_status === 'processing' &&
+          !result.progress?.cancel_requested
+        if (!regressedDuringCancel) {
+          commitStatus(token, result)
+          if (result.processing_status !== detailStatus) refreshDetail()
+        }
+      } catch (failure) {
+        if (!active || isApiAbort(failure)) return
+      }
+      if (active) {
+        timer = window.setTimeout(() => {
+          void poll()
+        }, STATUS_POLL_MS)
+      }
+    }
+
+    void poll()
     return () => {
       active = false
-      window.clearInterval(poll)
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [detail.id, detail.processing_status, extracting, onUpdated])
+  }, [detail.id, detail.processing_status, processingActive, onUpdated])
 
   const guideNotes = useMemo<PianoRollNote[]>(
     () =>
@@ -122,65 +206,164 @@ export function SongStudio({ detail, onUpdated, onDeleted }: SongStudioProps) {
         ? 'Sem pitch'
         : 'Sem contorno analisado'
 
+  async function refreshDetailAfterCancellation(controller: AbortController) {
+    try {
+      const updated = await getReference(detail.id, { signal: controller.signal })
+      if (mountedRef.current) onUpdated(updated)
+    } catch {
+      // O polling/recarregamento seguinte reconcilia o estado persistido.
+    }
+  }
+
   async function prepare(
     source: ReferenceVocalSource,
     vocal: File | undefined,
     replaceNotes: boolean,
   ) {
-    if (extracting) return
+    if (processingActive) return
+    const controller = new AbortController()
+    actionControllerRef.current = controller
+    cancelRequestedRef.current = false
     setExtracting(true)
     setExtractError('')
+    setAnalysisStartedAt(Date.now())
+    setNowMs(Date.now())
+    const fresh = initialStatusView(detail.processing_status, detail.updated_at)
+    fresh.sequence = statusTokenRef.current
+    statusViewRef.current = fresh
+    setStatusView(fresh)
     try {
       if (detail.note_sequence && !replaceNotes) {
-        const result = await extractReferencePitchTrajectory(detail.id, source, vocal)
+        const result = await extractReferencePitchTrajectory(detail.id, source, vocal, {
+          signal: controller.signal,
+        })
+        if (!mountedRef.current) return
         setTrajectory({ key, samples: pitchSamples(result) })
       } else {
-        const updated = await extractReferenceNotes(detail.id, source, vocal)
+        const updated = await extractReferenceNotes(detail.id, source, vocal, {
+          signal: controller.signal,
+        })
+        if (!mountedRef.current) return
         onUpdated(updated)
       }
       setPanel(null)
     } catch (failure) {
-      setExtractError(errorMessage(failure))
+      if (!mountedRef.current || isApiAbort(failure)) return
+      if (failure instanceof ApiError && failure.code === 'reference_extraction_cancelled') {
+        setExtractError('')
+        setPanel(null)
+        await refreshDetailAfterCancellation(controller)
+      } else {
+        setExtractError(errorMessage(failure))
+      }
     } finally {
-      setExtracting(false)
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null
+      }
+      if (mountedRef.current) {
+        setExtracting(false)
+        setAnalysisStartedAt(null)
+      }
     }
   }
 
+  const canCancel =
+    processingActive &&
+    (isProcessingActive(statusView.processingStatus) || statusView.progress !== null)
+
+  async function cancelAnalysis() {
+    const isCancelling =
+      cancelling ||
+      statusView.processingStatus === 'cancelling' ||
+      Boolean(statusView.progress?.cancel_requested)
+    if (!canCancel || isCancelling) return
+    cancelRequestedRef.current = true
+    setCancelling(true)
+    setExtractError('')
+    const controller = new AbortController()
+    cancelControllerRef.current = controller
+    const token = ++statusTokenRef.current
+    try {
+      const result = await cancelReferenceProcessing(detail.id, { signal: controller.signal })
+      if (!mountedRef.current) return
+      commitStatus(token, result)
+    } catch (failure) {
+      if (mountedRef.current && !isApiAbort(failure)) {
+        cancelRequestedRef.current = false
+        setExtractError(errorMessage(failure))
+      }
+    } finally {
+      if (cancelControllerRef.current === controller) {
+        cancelControllerRef.current = null
+      }
+      if (mountedRef.current) setCancelling(false)
+    }
+  }
+
+  const cancellingNow =
+    cancelling ||
+    statusView.processingStatus === 'cancelling' ||
+    Boolean(statusView.progress?.cancel_requested)
+  const elapsedStart =
+    statusView.progress?.started_at ??
+    (analysisStartedAt !== null ? new Date(analysisStartedAt).toISOString() : detail.updated_at)
+  const elapsedSeconds = elapsedSecondsSince(elapsedStart, nowMs)
+  const progressLine = processingActive
+    ? progressDescription(statusView.progress) || 'Aguardando o início da análise'
+    : ''
+
+  const processingNotice = processingActive && (
+    <div className="studio-message studio-processing" role="status" aria-live="polite">
+      <div className="studio-processing__text">
+        <span>{cancellingNow ? 'Cancelando a análise…' : 'Analisando a voz de referência…'}</span>
+        <span className="studio-processing__detail">
+          {progressLine} · Tempo decorrido: {formatElapsedSeconds(elapsedSeconds)}
+        </span>
+      </div>
+      <button
+        className="studio-action"
+        type="button"
+        onClick={() => void cancelAnalysis()}
+        disabled={!canCancel || cancellingNow}
+      >
+        {cancellingNow ? 'Cancelando…' : 'Cancelar análise'}
+      </button>
+    </div>
+  )
+
   const notice = (
     <>
-      {extracting ? (
-        <p className="studio-message" role="status">
-          Analisando a voz de referência…
-        </p>
-      ) : !loaded ? (
-        <p className="studio-message" role="status">
-          Carregando o contorno vocal…
-        </p>
-      ) : loaded.error ? (
-        <div className="studio-guide-prompt" role="alert">
-          <span>{loaded.error}</span>
-          <button
-            className="studio-action"
-            type="button"
-            onClick={() => setTrajectoryRequest((attempt) => attempt + 1)}
-          >
-            Recarregar contorno
-          </button>
-        </div>
-      ) : (
-        guideSamples.length === 0 && (
-          <div className="studio-guide-prompt">
-            <span>
-              {guideNotes.length > 0
-                ? 'As notas de referência estão disponíveis. O contorno vocal ainda não foi analisado.'
-                : 'Analise a voz para visualizar o contorno e as notas da referência.'}
-            </span>
+      {processingNotice}
+      {!processingActive &&
+        (!loaded ? (
+          <p className="studio-message" role="status">
+            Carregando o contorno vocal…
+          </p>
+        ) : loaded.error ? (
+          <div className="studio-guide-prompt" role="alert">
+            <span>{loaded.error}</span>
+            <button
+              className="studio-action"
+              type="button"
+              onClick={() => setTrajectoryRequest((attempt) => attempt + 1)}
+            >
+              Recarregar contorno
+            </button>
           </div>
-        )
-      )}
+        ) : (
+          guideSamples.length === 0 && (
+            <div className="studio-guide-prompt">
+              <span>
+                {guideNotes.length > 0
+                  ? 'As notas de referência estão disponíveis. O contorno vocal ainda não foi analisado.'
+                  : 'Analise a voz para visualizar o contorno e as notas da referência.'}
+              </span>
+            </div>
+          )
+        ))}
       {panel === 'guide' && (
         <ReferenceVocalForm
-          busy={extracting}
+          busy={processingActive}
           hasSequence={detail.note_sequence !== null}
           onPrepare={prepare}
           onClose={() => setPanel(null)}
@@ -208,7 +391,7 @@ export function SongStudio({ detail, onUpdated, onDeleted }: SongStudioProps) {
           <button
             className="studio-action"
             type="button"
-            disabled={extracting}
+            disabled={processingActive}
             aria-expanded={panel === 'guide'}
             onClick={() => setPanel(panel === 'guide' ? null : 'guide')}
           >

@@ -42,10 +42,19 @@ class DataSource(StrEnum):
 
 
 class ProcessingStatus(StrEnum):
-    """Estado do processamento da referência."""
+    """Estado persistido do processamento da referência.
+
+    ``pending`` é o estado ocioso persistido (a interface o apresenta como
+    ``idle``). ``uploading`` acontece apenas no frontend, antes da referência
+    existir, e ``queued`` só seria emitido se houvesse uma fila real no
+    backend; não há fila hoje. ``needs_review`` continua sendo o estado após
+    uma extração bem-sucedida que aguarda revisão humana.
+    """
 
     PENDING = "pending"
     PROCESSING = "processing"
+    CANCELLING = "cancelling"
+    CANCELLED = "cancelled"
     COMPLETED = "completed"
     FAILED = "failed"
     NEEDS_REVIEW = "needs_review"

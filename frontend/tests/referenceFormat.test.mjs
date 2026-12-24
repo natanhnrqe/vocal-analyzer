@@ -41,6 +41,8 @@ test('formata BPM e canais', () => {
 test('rótulos de estado, origem e validação são estáveis', () => {
   assert.equal(statusLabel('pending'), 'Pendente')
   assert.equal(statusLabel('processing'), 'Processando')
+  assert.equal(statusLabel('cancelling'), 'Cancelando')
+  assert.equal(statusLabel('cancelled'), 'Cancelada')
   assert.equal(statusLabel('completed'), 'Concluída')
   assert.equal(statusLabel('failed'), 'Falhou')
   assert.equal(statusLabel('needs_review'), 'Revisão necessária')

@@ -5,6 +5,7 @@ import type {
   ReferenceNotePatch,
   ReferenceNoteSequence,
   ReferencePitchTrajectory,
+  ReferenceStatus,
   ReferenceTrackDetail,
   ReferenceTrackList,
 } from '../../types/reference'
@@ -18,26 +19,66 @@ const EXTRACTION_TIMEOUT_MS = 900_000
 const COMPARISON_TIMEOUT_MS = 180_000
 const TAKES_TIMEOUT_MS = 60_000
 
-export function listReferences(): Promise<ReferenceTrackList> {
-  return apiRequest<ReferenceTrackList>(REFERENCES_PATH)
+export interface ReferenceRequestOptions {
+  signal?: AbortSignal
 }
 
-export function getReference(id: string): Promise<ReferenceTrackDetail> {
-  return apiRequest<ReferenceTrackDetail>(`${REFERENCES_PATH}/${encodeURIComponent(id)}`)
+export function listReferences(options: ReferenceRequestOptions = {}): Promise<ReferenceTrackList> {
+  return apiRequest<ReferenceTrackList>(REFERENCES_PATH, { signal: options.signal })
 }
 
-export function getReferenceNotes(id: string): Promise<ReferenceNoteSequence> {
-  return apiRequest<ReferenceNoteSequence>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/notes`)
+export function getReference(
+  id: string,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferenceTrackDetail> {
+  return apiRequest<ReferenceTrackDetail>(`${REFERENCES_PATH}/${encodeURIComponent(id)}`, {
+    signal: options.signal,
+  })
+}
+
+export function getReferenceNotes(
+  id: string,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferenceNoteSequence> {
+  return apiRequest<ReferenceNoteSequence>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/notes`, {
+    signal: options.signal,
+  })
 }
 
 /** Trajetória vocal contínua; `null` para referências sem contorno persistido. */
-export function getReferencePitchTrajectory(id: string): Promise<ReferencePitchTrajectory | null> {
+export function getReferencePitchTrajectory(
+  id: string,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferencePitchTrajectory | null> {
   return apiRequest<ReferencePitchTrajectory | null>(
     `${REFERENCES_PATH}/${encodeURIComponent(id)}/pitch-trajectory`,
+    { signal: options.signal },
   )
 }
 
-export async function createReference(input: ReferenceImportInput): Promise<ReferenceTrackDetail> {
+export function getReferenceStatus(
+  id: string,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferenceStatus> {
+  return apiRequest<ReferenceStatus>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/status`, {
+    signal: options.signal,
+  })
+}
+
+export function cancelReferenceProcessing(
+  id: string,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferenceStatus> {
+  return apiRequest<ReferenceStatus>(`${REFERENCES_PATH}/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    signal: options.signal,
+  })
+}
+
+export async function createReference(
+  input: ReferenceImportInput,
+  options: ReferenceRequestOptions = {},
+): Promise<ReferenceTrackDetail> {
   const form = new FormData()
   form.append('audio', input.audio)
   form.append('title', input.title)
@@ -48,7 +89,7 @@ export async function createReference(input: ReferenceImportInput): Promise<Refe
 
   return apiRequest<ReferenceTrackDetail>(
     REFERENCES_PATH,
-    { method: 'POST', body: form },
+    { method: 'POST', body: form, signal: options.signal },
     IMPORT_TIMEOUT_MS,
   )
 }
@@ -126,16 +167,18 @@ export function extractReferenceNotes(
   id: string,
   source: ReferenceVocalSource = 'track',
   vocal?: File,
+  options: ReferenceRequestOptions = {},
 ): Promise<ReferenceTrackDetail> {
-  return analyzeReferenceVocal(id, 'notes/extract', source, vocal)
+  return analyzeReferenceVocal(id, 'notes/extract', source, vocal, options)
 }
 
 export function extractReferencePitchTrajectory(
   id: string,
   source: ReferenceVocalSource = 'track',
   vocal?: File,
+  options: ReferenceRequestOptions = {},
 ): Promise<ReferencePitchTrajectory> {
-  return analyzeReferenceVocal(id, 'pitch-trajectory', source, vocal)
+  return analyzeReferenceVocal(id, 'pitch-trajectory', source, vocal, options)
 }
 
 function analyzeReferenceVocal<T>(
@@ -143,13 +186,14 @@ function analyzeReferenceVocal<T>(
   endpoint: 'notes/extract' | 'pitch-trajectory',
   source: ReferenceVocalSource,
   vocal?: File,
+  options: ReferenceRequestOptions = {},
 ): Promise<T> {
   const query = source === 'track' ? '' : `?source=${source}`
   const body = vocal ? new FormData() : undefined
   if (vocal) body?.append('vocal', vocal)
   return apiRequest<T>(
     `${REFERENCES_PATH}/${encodeURIComponent(id)}/${endpoint}${query}`,
-    { method: 'POST', body },
+    { method: 'POST', body, signal: options.signal },
     EXTRACTION_TIMEOUT_MS,
   )
 }

@@ -20,6 +20,7 @@ from app.reference.models import (
     ReferenceTrack,
     ValidationState,
 )
+from app.reference.processing import ProcessingProgress, ProcessingStage
 
 
 class ReferenceAudioModel(BaseModel):
@@ -237,17 +238,52 @@ class ReferenceStatusUpdate(BaseModel):
     status: ProcessingStatus
 
 
+class ReferenceProgressModel(BaseModel):
+    """Progresso real de um job de análise ativo.
+
+    ``completed_frames``/``total_frames`` só são preenchidos nas etapas em que
+    o algoritmo conhece essas unidades; nas demais ficam nulos, sem percentual
+    inventado.
+    """
+
+    stage: ProcessingStage
+    completed_frames: int | None
+    total_frames: int | None
+    started_at: datetime
+    updated_at: datetime
+    cancel_requested: bool
+
+    @classmethod
+    def from_domain(cls, progress: ProcessingProgress) -> ReferenceProgressModel:
+        return cls(
+            stage=progress.stage,
+            completed_frames=progress.completed_frames,
+            total_frames=progress.total_frames,
+            started_at=progress.started_at,
+            updated_at=progress.updated_at,
+            cancel_requested=progress.cancel_requested,
+        )
+
+
 class ReferenceStatusModel(BaseModel):
     """Estado de processamento exposto separadamente do detalhe."""
 
     processing_status: ProcessingStatus
     data_source: DataSource
     updated_at: datetime
+    progress: ReferenceProgressModel | None = None
 
     @classmethod
-    def from_domain(cls, track: ReferenceTrack) -> ReferenceStatusModel:
+    def from_domain(
+        cls,
+        track: ReferenceTrack,
+        progress: ProcessingProgress | None = None,
+    ) -> ReferenceStatusModel:
         return cls(
             processing_status=track.processing_status,
             data_source=track.data_source,
             updated_at=track.updated_at,
+            progress=(
+                ReferenceProgressModel.from_domain(progress) if progress is not None else None
+            ),
         )

@@ -65,7 +65,7 @@ def _to_app_error(error: ReferenceError) -> AppError:
         status_code = 404 if error.code == "reference_audio_not_found" else 422
         if error.code == "reference_extraction_failed":
             status_code = 500
-        if error.code == "reference_extraction_busy":
+        if error.code in {"reference_extraction_busy", "reference_extraction_cancelled"}:
             status_code = 409
         return AppError(error.message, code=error.code, status_code=status_code)
     if isinstance(error, ReferenceComparisonError):
@@ -240,7 +240,9 @@ async def update_reference_status(
     service: Service,
 ) -> ReferenceTrackDetailModel:
     try:
-        track = await run_in_threadpool(service.update_processing_status, track_id, payload.status)
+        track = await run_in_threadpool(
+            service.update_manual_processing_status, track_id, payload.status
+        )
     except ReferenceError as error:
         raise _to_app_error(error) from error
     return ReferenceTrackDetailModel.from_domain(track)
@@ -253,10 +255,23 @@ async def update_reference_status(
 )
 async def get_reference_status(track_id: str, service: Service) -> ReferenceStatusModel:
     try:
-        track = await run_in_threadpool(service.get_track, track_id)
+        track, progress = await run_in_threadpool(service.get_status_snapshot, track_id)
     except ReferenceError as error:
         raise _to_app_error(error) from error
-    return ReferenceStatusModel.from_domain(track)
+    return ReferenceStatusModel.from_domain(track, progress)
+
+
+@router.post(
+    "/{track_id}/cancel",
+    response_model=ReferenceStatusModel,
+    summary="Cancela cooperativamente a análise ativa da referência",
+)
+async def cancel_reference_processing(track_id: str, service: Service) -> ReferenceStatusModel:
+    try:
+        track, progress = await run_in_threadpool(service.request_cancellation, track_id)
+    except ReferenceError as error:
+        raise _to_app_error(error) from error
+    return ReferenceStatusModel.from_domain(track, progress)
 
 
 @router.get(

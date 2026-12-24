@@ -16,13 +16,14 @@ import hashlib
 import logging
 import re
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, RLock
+from time import perf_counter
 from typing import Literal
 
 from app.audio_engine.audio import (
@@ -53,6 +54,7 @@ from app.reference.errors import (
     ReferenceAudioError,
     ReferenceComparisonError,
     ReferenceError,
+    ReferenceExtractionCancelled,
     ReferenceExtractionError,
     ReferenceMidiError,
     ReferenceNoteNotFound,
@@ -72,6 +74,12 @@ from app.reference.models import (
     ReferenceTrack,
     ValidationState,
 )
+from app.reference.processing import (
+    ProcessingProgress,
+    ProcessingStage,
+    ensure_manual_status_update,
+    ensure_transition,
+)
 from app.reference.storage import LocalReferenceAudioStorage
 
 logger = logging.getLogger(__name__)
@@ -81,7 +89,41 @@ _NOTE_EDITABLE_FIELDS = frozenset(
     {"midi_note", "start_seconds", "end_seconds", "confidence", "voice"}
 )
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+#: Intervalo mínimo entre atualizações de progresso da mesma etapa (segundos).
+_PROGRESS_MIN_INTERVAL_SECONDS = 0.1
 VocalSource = Literal["track", "separate", "stem"]
+ExtractionKind = Literal["notes", "pitch_trajectory"]
+_STAGE_MAP: dict[str, ProcessingStage] = {
+    "yin": ProcessingStage.YIN,
+    "observations": ProcessingStage.OBSERVATIONS,
+    "viterbi": ProcessingStage.VITERBI,
+    "segmenting": ProcessingStage.SEGMENTING,
+}
+_JobState = Literal[
+    "running",
+    "cancelling",
+    "finalizing",
+    "completed",
+    "cancelled",
+    "failed",
+]
+
+
+@dataclass(slots=True)
+class _ActiveJob:
+    """Job de análise em andamento; existe apenas em memória."""
+
+    track_id: str
+    kind: ExtractionKind
+    previous_status: ProcessingStatus
+    started_at: datetime
+    updated_at: datetime
+    cancel_event: Event = field(default_factory=Event)
+    state: _JobState = "running"
+    stage: ProcessingStage = ProcessingStage.DECODING
+    completed_frames: int | None = None
+    total_frames: int | None = None
+    last_report_monotonic: float = 0.0
 
 
 class ReferenceLibraryService:
@@ -112,30 +154,60 @@ class ReferenceLibraryService:
         self.comparison_config = comparison_config or ComparisonConfig()
         self._demucs_python = demucs_python
         self._extraction_lock = Lock()
+        # Lock dos metadados do job ativo. Nunca é mantido durante a análise
+        # pesada: só em transições curtas (início, progresso, cancelamento e
+        # commit final). Assim cancelar não bloqueia a análise e a finalização
+        # é linearizada contra o pedido de cancelamento.
+        self._job_lock = RLock()
+        self._active_job: _ActiveJob | None = None
+        self._recovery_lock = Lock()
+        self._recovered = False
 
     @property
     def vocal_separation_available(self) -> bool:
         return self._demucs_python is not None and self._demucs_python.is_file()
 
     def list_tracks(self) -> list[ReferenceTrack]:
+        self._ensure_recovered()
         return self._repository.list()
 
     def get_track(self, track_id: str) -> ReferenceTrack:
+        self._ensure_recovered()
         track = self._repository.get(track_id)
         if track is None:
             raise ReferenceNotFound("Referência não encontrada.")
         return track
 
     def get_note_sequence(self, track_id: str) -> ReferenceNoteSequence | None:
+        self._ensure_recovered()
         if not self._repository.exists(track_id):
             raise ReferenceNotFound("Referência não encontrada.")
         return self._repository.get_note_sequence(track_id)
 
     def get_pitch_trajectory(self, track_id: str) -> PitchTrajectory | None:
         """Devolve o contorno de F0 preservado, quando a referência o possui."""
+        self._ensure_recovered()
         if not self._repository.exists(track_id):
             raise ReferenceNotFound("Referência não encontrada.")
         return self._repository.get_pitch_trajectory(track_id)
+
+    def get_status_snapshot(
+        self, track_id: str
+    ) -> tuple[ReferenceTrack, ProcessingProgress | None]:
+        """Lê estado persistido e progresso do job ativo de forma consistente."""
+        self._ensure_recovered()
+        with self._job_lock:
+            track = self._repository.get(track_id)
+            if track is None:
+                raise ReferenceNotFound("Referência não encontrada.")
+            progress = self._job_progress_locked(track_id)
+        return track, progress
+
+    def get_job_progress(self, track_id: str) -> ProcessingProgress | None:
+        """Progresso do job ativo da referência, ou ``None`` se não houver um."""
+        self._ensure_recovered()
+        with self._job_lock:
+            return self._job_progress_locked(track_id)
 
     def get_audio_path(self, track_id: str) -> tuple[Path, ReferenceTrack]:
         """Resolve o arquivo de áudio gerenciado para reprodução ou análise."""
@@ -156,6 +228,10 @@ class ReferenceLibraryService:
 
     def import_midi_notes(self, track_id: str, data: bytes) -> ReferenceTrack:
         """Substitui as notas esperadas pelo conteúdo de um arquivo MIDI."""
+        with self._mutation_guard(track_id):
+            return self._import_midi_notes(track_id, data)
+
+    def _import_midi_notes(self, track_id: str, data: bytes) -> ReferenceTrack:
         track = self.get_track(track_id)
         if not data:
             raise ReferenceMidiError("O arquivo MIDI está vazio.", code="empty_midi")
@@ -216,19 +292,57 @@ class ReferenceLibraryService:
         """Extract and persist F0 without writing to the reference notes or review data."""
         with self._vocal_extraction(source, vocal):
             path, track = self.get_audio_path(track_id)
-            try:
-                loaded, prefix = self._load_reference_vocal(path, track, source, vocal)
-                frames = estimate_pitch(loaded.samples, loaded.sample_rate_hz)
-                trajectory = self._pitch_trajectory(
-                    frames, f"{prefix}{ANALYZER_NAME} {ANALYZER_VERSION}"
-                )
-            except (AudioLoadError, ValueError) as error:
-                raise ReferenceExtractionError(
-                    f"Não foi possível extrair a trajetória vocal: {error}"
-                ) from error
-            if not self._repository.replace_pitch_trajectory(track_id, trajectory):
-                raise ReferenceNotFound("Referência não encontrada.")
-            return trajectory
+            with self._job_scope(track_id, "pitch_trajectory", track.processing_status) as job:
+                cancel_check = self._cancel_check(job)
+                progress = self._progress_callback(job)
+                try:
+                    self._set_job_stage(job, ProcessingStage.DECODING)
+                    loaded, prefix = self._load_reference_vocal(path, track, source, vocal)
+                    cancel_check()
+                    self._set_job_stage(job, ProcessingStage.PREPARING)
+                    frames = estimate_pitch(
+                        loaded.samples,
+                        loaded.sample_rate_hz,
+                        cancel_check=cancel_check,
+                        progress=progress,
+                    )
+                    trajectory = self._pitch_trajectory(
+                        frames, f"{prefix}{ANALYZER_NAME} {ANALYZER_VERSION}"
+                    )
+                    self._set_job_stage(job, ProcessingStage.PERSISTING)
+                    with self._job_lock:
+                        if job.cancel_event.is_set():
+                            raise ReferenceExtractionCancelled()
+                        job.state = "finalizing"
+                        job.updated_at = datetime.now(UTC)
+                        if not self._repository.replace_pitch_trajectory(
+                            track_id, trajectory, cancel_check=cancel_check
+                        ):
+                            raise ReferenceNotFound("Referência não encontrada.")
+                        job.state = "completed"
+                        job.updated_at = datetime.now(UTC)
+                        if self._active_job is job:
+                            self._active_job = None
+                    return trajectory
+                except ReferenceExtractionCancelled:
+                    self._finish_job_cancelled(job)
+                    raise
+                except ReferenceError:
+                    if job.state == "completed":
+                        raise
+                    self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                    raise
+                except (AudioLoadError, ValueError) as error:
+                    if job.state == "completed":
+                        raise
+                    self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                    raise ReferenceExtractionError(
+                        f"Não foi possível extrair a trajetória vocal: {error}"
+                    ) from error
+                except BaseException:
+                    if job.state != "completed":
+                        self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                    raise
 
     @contextmanager
     def _vocal_extraction(self, source: VocalSource, vocal: bytes | None) -> Iterator[None]:
@@ -304,62 +418,389 @@ class ReferenceLibraryService:
         self, track_id: str, source: VocalSource, vocal: bytes | None
     ) -> ReferenceTrack:
         path, track = self.get_audio_path(track_id)
-        self.update_processing_status(track_id, ProcessingStatus.PROCESSING)
+        with self._job_scope(track_id, "notes", track.processing_status) as job:
+            cancel_check = self._cancel_check(job)
+            progress = self._progress_callback(job)
+            try:
+                self._set_job_stage(job, ProcessingStage.DECODING)
+                with self._job_lock:
+                    if job.cancel_event.is_set():
+                        raise ReferenceExtractionCancelled()
+                    self.update_processing_status(track_id, ProcessingStatus.PROCESSING)
+                cancel_check()
+                loaded, method_prefix = self._load_reference_vocal(path, track, source, vocal)
+                cancel_check()
+                self._set_job_stage(job, ProcessingStage.PREPARING)
+                result = analyze_pitch(
+                    loaded.samples,
+                    loaded.sample_rate_hz,
+                    cancel_check=cancel_check,
+                    progress=progress,
+                )
+                method = f"{method_prefix}{result.algorithm.name} {result.algorithm.version}"
+                trajectory = self._pitch_trajectory(result.pitch_frames, method)
+                sequence = ReferenceNoteSequence(
+                    notes=tuple(
+                        ReferenceNote(
+                            midi_note=note.midi,
+                            start_seconds=note.start_seconds,
+                            end_seconds=note.end_seconds,
+                            confidence=note.confidence,
+                            source=DataSource.AUDIO_EXTRACTION,
+                        )
+                        for note in result.notes
+                    ),
+                    source=DataSource.AUDIO_EXTRACTION,
+                    extraction_method=method,
+                    validation_state=ValidationState.NEEDS_REVIEW,
+                )
+                self._set_job_stage(job, ProcessingStage.PERSISTING)
+                with self._job_lock:
+                    if job.cancel_event.is_set():
+                        raise ReferenceExtractionCancelled()
+                    job.state = "finalizing"
+                    job.updated_at = datetime.now(UTC)
+                    if not self._repository.replace_note_sequence(
+                        track_id,
+                        sequence,
+                        updated_at=datetime.now(UTC),
+                        processing_status=ProcessingStatus.NEEDS_REVIEW,
+                        data_source=DataSource.AUDIO_EXTRACTION,
+                        pitch_trajectory=trajectory,
+                        replace_pitch_trajectory=True,
+                        cancel_check=cancel_check,
+                    ):
+                        raise ReferenceNotFound("Referência não encontrada.")
+                    job.stage = ProcessingStage.FINALIZING
+                    job.state = "completed"
+                    job.updated_at = datetime.now(UTC)
+                    if self._active_job is job:
+                        self._active_job = None
+                return self.get_track(track_id)
+            except ReferenceExtractionCancelled:
+                self._finish_job_cancelled(job)
+                raise
+            except ReferenceError:
+                if job.state == "completed":
+                    raise
+                self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                raise
+            except (AudioLoadError, ValueError) as error:
+                if job.state == "completed":
+                    raise
+                self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                raise ReferenceExtractionError(
+                    f"Não foi possível extrair a melodia: {error}"
+                ) from error
+            except Exception as error:
+                if job.state == "completed":
+                    raise
+                self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                logger.exception(
+                    "Falha inesperada na extração de melodia da referência %s",
+                    track_id,
+                )
+                raise ReferenceExtractionError(
+                    "Não foi possível extrair a melodia do áudio."
+                ) from error
+            except BaseException:
+                # Interrupção/cancelamento (KeyboardInterrupt, SystemExit etc.) não
+                # pode deixar a referência presa em PROCESSING; o lock já é liberado
+                # pelo contexto de extração, e a exceção continua propagando.
+                if job.state != "completed":
+                    self._finish_job_failure(job, track, cancelled=job.cancel_event.is_set())
+                raise
 
-        try:
-            loaded, method_prefix = self._load_reference_vocal(path, track, source, vocal)
-            result = analyze_pitch(loaded.samples, loaded.sample_rate_hz)
-            method = f"{method_prefix}{result.algorithm.name} {result.algorithm.version}"
-            trajectory = self._pitch_trajectory(result.pitch_frames, method)
-            sequence = ReferenceNoteSequence(
-                notes=tuple(
-                    ReferenceNote(
-                        midi_note=note.midi,
-                        start_seconds=note.start_seconds,
-                        end_seconds=note.end_seconds,
-                        confidence=note.confidence,
-                        source=DataSource.AUDIO_EXTRACTION,
+    def _ensure_recovered(self) -> None:
+        if self._recovered:
+            return
+        with self._recovery_lock:
+            if self._recovered:
+                return
+            self._recover_stale_tracks()
+            self._recovered = True
+
+    def recover_interrupted_processes(self) -> list[str]:
+        """Recupera estados de análise órfãos após reinício do processo.
+
+        Um ``processing`` persistido sem job ativo nunca será concluído por
+        esta instância: com notas anteriores ele volta a ``needs_review`` ou
+        ``completed`` (conforme validação); sem notas vira ``failed``. Um
+        ``cancelling`` órfão é confirmado como ``cancelled``. A operação é
+        idempotente e não fabrica notas nem trajetória.
+        """
+        with self._recovery_lock:
+            recovered = self._recover_stale_tracks()
+            self._recovered = True
+            return recovered
+
+    def _recover_stale_tracks(self) -> list[str]:
+        recovered: list[str] = []
+        candidate_ids = self._repository.list_ids_by_status(
+            {ProcessingStatus.PROCESSING, ProcessingStatus.CANCELLING}
+        )
+        for track_id in candidate_ids:
+            with self._job_lock:
+                job = self._active_job
+                if job is not None and job.track_id == track_id:
+                    continue
+                track = self._repository.get(track_id)
+                if track is None:
+                    continue
+                if track.processing_status not in {
+                    ProcessingStatus.PROCESSING,
+                    ProcessingStatus.CANCELLING,
+                }:
+                    continue
+                if track.processing_status is ProcessingStatus.CANCELLING:
+                    target = ProcessingStatus.CANCELLED
+                elif track.note_sequence is not None and not track.note_sequence.is_empty:
+                    target = (
+                        ProcessingStatus.COMPLETED
+                        if track.note_sequence.validation_state is ValidationState.REVIEWED
+                        else ProcessingStatus.NEEDS_REVIEW
                     )
-                    for note in result.notes
-                ),
-                source=DataSource.AUDIO_EXTRACTION,
-                extraction_method=method,
-                validation_state=ValidationState.NEEDS_REVIEW,
-            )
-            if not self._repository.replace_note_sequence(
-                track_id,
-                sequence,
-                updated_at=datetime.now(UTC),
-                processing_status=ProcessingStatus.NEEDS_REVIEW,
-                data_source=DataSource.AUDIO_EXTRACTION,
-                pitch_trajectory=trajectory,
-                replace_pitch_trajectory=True,
+                else:
+                    target = ProcessingStatus.FAILED
+                now = datetime.now(UTC)
+                if self._repository.update_processing_status(track.id, target, now):
+                    recovered.append(track.id)
+                    logger.warning(
+                        "Estado órfão de processamento recuperado na referência %s: %s -> %s.",
+                        track.id,
+                        track.processing_status.value,
+                        target.value,
+                    )
+        return recovered
+
+    def request_cancellation(
+        self, track_id: str
+    ) -> tuple[ReferenceTrack, ProcessingProgress | None]:
+        """Solicita cancelamento cooperativo da análise ativa da referência.
+
+        É idempotente: repetir o pedido mantém o job em cancelamento ou
+        devolve o estado já encerrado. Pedidos para outra referência nunca
+        interferem no job ativo de uma referência diferente.
+        """
+        self._ensure_recovered()
+        with self._job_lock:
+            job = self._active_job
+            if (
+                job is not None
+                and job.track_id == track_id
+                and job.state in {"running", "cancelling"}
             ):
+                job.cancel_event.set()
+                if job.state == "running":
+                    job.state = "cancelling"
+                    job.updated_at = datetime.now(UTC)
+                    if job.kind == "notes":
+                        try:
+                            self._transition_status(track_id, ProcessingStatus.CANCELLING)
+                        except Exception:
+                            logger.warning(
+                                "Não foi possível persistir o cancelamento da referência %s.",
+                                track_id,
+                                exc_info=True,
+                            )
+                job.updated_at = datetime.now(UTC)
+            else:
+                track = self._repository.get(track_id)
+                if track is None:
+                    raise ReferenceNotFound("Referência não encontrada.")
+                if track.processing_status in {
+                    ProcessingStatus.PROCESSING,
+                    ProcessingStatus.CANCELLING,
+                }:
+                    # Sem job nesta instância, não há trabalho em curso que
+                    # possa gravar resultado depois: o encerramento é imediato.
+                    self._repository.update_processing_status(
+                        track_id,
+                        ProcessingStatus.CANCELLED,
+                        datetime.now(UTC),
+                    )
+            track = self._repository.get(track_id)
+            if track is None:
                 raise ReferenceNotFound("Referência não encontrada.")
-            return self.get_track(track_id)
-        except ReferenceError:
-            self._restore_after_extraction_failure(track)
-            raise
-        except (AudioLoadError, ValueError) as error:
-            self._restore_after_extraction_failure(track)
-            raise ReferenceExtractionError(
-                f"Não foi possível extrair a melodia: {error}"
-            ) from error
-        except Exception as error:
-            self._restore_after_extraction_failure(track)
-            logger.exception(
-                "Falha inesperada na extração de melodia da referência %s",
-                track_id,
-            )
-            raise ReferenceExtractionError(
-                "Não foi possível extrair a melodia do áudio."
-            ) from error
-        except BaseException:
-            # Interrupção/cancelamento (KeyboardInterrupt, SystemExit etc.) não
-            # pode deixar a referência presa em PROCESSING; o lock já é liberado
-            # pelo contexto de extração, e a exceção continua propagando.
-            self._restore_after_extraction_failure(track)
-            raise
+            progress = self._job_progress_locked(track_id)
+        return track, progress
+
+    def _job_progress_locked(self, track_id: str) -> ProcessingProgress | None:
+        job = self._active_job
+        if job is None or job.track_id != track_id:
+            return None
+        if job.state in {"completed", "cancelled", "failed"}:
+            return None
+        return ProcessingProgress(
+            stage=job.stage,
+            started_at=job.started_at,
+            updated_at=job.updated_at,
+            completed_frames=job.completed_frames,
+            total_frames=job.total_frames,
+            cancel_requested=job.cancel_event.is_set(),
+        )
+
+    @contextmanager
+    def _job_scope(
+        self, track_id: str, kind: ExtractionKind, previous_status: ProcessingStatus
+    ) -> Iterator[_ActiveJob]:
+        now = datetime.now(UTC)
+        job = _ActiveJob(
+            track_id=track_id,
+            kind=kind,
+            previous_status=previous_status,
+            started_at=now,
+            updated_at=now,
+        )
+        with self._job_lock:
+            if self._active_job is not None:
+                raise ReferenceExtractionError(
+                    "Outra referência está em análise. Tente novamente quando ela for concluída.",
+                    code="reference_extraction_busy",
+                )
+            self._active_job = job
+        try:
+            yield job
+        finally:
+            with self._job_lock:
+                if self._active_job is job:
+                    self._active_job = None
+
+    def _cancel_check(self, job: _ActiveJob) -> Callable[[], None]:
+        def check() -> None:
+            if job.cancel_event.is_set():
+                raise ReferenceExtractionCancelled()
+
+        return check
+
+    def _progress_callback(self, job: _ActiveJob) -> Callable[[str, int | None, int | None], None]:
+        def report(stage: str, completed: int | None, total: int | None) -> None:
+            mapped = _STAGE_MAP.get(stage)
+            if mapped is None:
+                return
+            self._record_progress(job, mapped, completed, total)
+
+        return report
+
+    def _set_job_stage(self, job: _ActiveJob, stage: ProcessingStage) -> None:
+        if job.cancel_event.is_set():
+            raise ReferenceExtractionCancelled()
+        with self._job_lock:
+            if self._active_job is not job:
+                return
+            job.stage = stage
+            job.completed_frames = None
+            job.total_frames = None
+            job.updated_at = datetime.now(UTC)
+            job.last_report_monotonic = perf_counter()
+
+    def _record_progress(
+        self,
+        job: _ActiveJob,
+        stage: ProcessingStage,
+        completed: int | None,
+        total: int | None,
+    ) -> None:
+        now_mono = perf_counter()
+        with self._job_lock:
+            if self._active_job is not job:
+                return
+            if job.state not in {"running", "cancelling"}:
+                return
+            changed_stage = stage is not job.stage
+            changed_counts = completed != job.completed_frames or total != job.total_frames
+            if not changed_stage and not changed_counts:
+                return
+            finished = completed is not None and total is not None and completed >= total
+            if (
+                not changed_stage
+                and not finished
+                and now_mono - job.last_report_monotonic < _PROGRESS_MIN_INTERVAL_SECONDS
+            ):
+                return
+            job.stage = stage
+            job.completed_frames = completed
+            job.total_frames = total
+            job.updated_at = datetime.now(UTC)
+            job.last_report_monotonic = now_mono
+
+    def _finish_job_cancelled(self, job: _ActiveJob) -> None:
+        now = datetime.now(UTC)
+        with self._job_lock:
+            if job.state == "completed":
+                return
+            job.state = "cancelled"
+            job.cancel_event.set()
+            job.updated_at = now
+            if self._active_job is job:
+                self._active_job = None
+            if job.kind == "notes":
+                try:
+                    track = self._repository.get(job.track_id)
+                    if track is not None and track.processing_status in {
+                        ProcessingStatus.PROCESSING,
+                        ProcessingStatus.CANCELLING,
+                    }:
+                        ensure_transition(track.processing_status, ProcessingStatus.CANCELLED)
+                        self._repository.update_processing_status(
+                            job.track_id, ProcessingStatus.CANCELLED, now
+                        )
+                except Exception:
+                    logger.warning(
+                        "Não foi possível confirmar o cancelamento da referência %s.",
+                        job.track_id,
+                        exc_info=True,
+                    )
+                    self._recovered = False
+
+    def _finish_job_failure(
+        self,
+        job: _ActiveJob,
+        track: ReferenceTrack,
+        *,
+        cancelled: bool = False,
+    ) -> None:
+        now = datetime.now(UTC)
+        with self._job_lock:
+            if job.state == "completed":
+                return
+            if cancelled:
+                job.state = "cancelled"
+                job.cancel_event.set()
+            else:
+                job.state = "failed"
+            job.updated_at = now
+            if self._active_job is job:
+                self._active_job = None
+            if job.kind == "notes":
+                if cancelled:
+                    try:
+                        current = self._repository.get(job.track_id)
+                        if current is not None and current.processing_status in {
+                            ProcessingStatus.PROCESSING,
+                            ProcessingStatus.CANCELLING,
+                        }:
+                            self._repository.update_processing_status(
+                                job.track_id, ProcessingStatus.CANCELLED, now
+                            )
+                    except Exception:
+                        logger.warning(
+                            "Não foi possível confirmar o cancelamento da referência %s.",
+                            job.track_id,
+                            exc_info=True,
+                        )
+                        self._recovered = False
+                else:
+                    self._restore_after_extraction_failure(track)
+
+    def _transition_status(self, track_id: str, target: ProcessingStatus) -> ReferenceTrack:
+        current = self.get_track(track_id)
+        ensure_transition(current.processing_status, target)
+        if current.processing_status is target:
+            return current
+        if not self._repository.update_processing_status(track_id, target, datetime.now(UTC)):
+            raise ReferenceNotFound("Referência não encontrada.")
+        return self.get_track(track_id)
 
     def compare_performance(
         self,
@@ -486,6 +927,12 @@ class ReferenceLibraryService:
         self, track_id: str, note_id: str, changes: Mapping[str, object]
     ) -> ReferenceTrack:
         """Atualiza uma nota existente e devolve a referência completa."""
+        with self._mutation_guard(track_id):
+            return self._update_note(track_id, note_id, changes)
+
+    def _update_note(
+        self, track_id: str, note_id: str, changes: Mapping[str, object]
+    ) -> ReferenceTrack:
         unknown = set(changes) - _NOTE_EDITABLE_FIELDS
         if unknown:
             raise ReferenceValidationError(f"Campos não editáveis: {', '.join(sorted(unknown))}.")
@@ -522,6 +969,10 @@ class ReferenceLibraryService:
 
     def delete_note(self, track_id: str, note_id: str) -> ReferenceTrack:
         """Remove uma nota da sequência e marca a referência para revisão."""
+        with self._mutation_guard(track_id):
+            return self._delete_note(track_id, note_id)
+
+    def _delete_note(self, track_id: str, note_id: str) -> ReferenceTrack:
         track = self.get_track(track_id)
         sequence = track.note_sequence
         if sequence is None:
@@ -545,6 +996,10 @@ class ReferenceLibraryService:
 
     def review_notes(self, track_id: str) -> ReferenceTrack:
         """Marca a sequência como revisada e conclui o processamento."""
+        with self._mutation_guard(track_id):
+            return self._review_notes(track_id)
+
+    def _review_notes(self, track_id: str) -> ReferenceTrack:
         track = self.get_track(track_id)
         sequence = track.note_sequence
         if sequence is None:
@@ -564,13 +1019,14 @@ class ReferenceLibraryService:
         self, track_id: str, sequence: ReferenceNoteSequence
     ) -> ReferenceTrack:
         """Substitui as notas esperadas mantendo os metadados atuais."""
-        track = self.get_track(track_id)
-        return self._persist_sequence(
-            track,
-            sequence,
-            processing_status=ProcessingStatus.NEEDS_REVIEW,
-            data_source=track.data_source,
-        )
+        with self._mutation_guard(track_id):
+            track = self.get_track(track_id)
+            return self._persist_sequence(
+                track,
+                sequence,
+                processing_status=ProcessingStatus.NEEDS_REVIEW,
+                data_source=track.data_source,
+            )
 
     def _persist_sequence(
         self,
@@ -608,21 +1064,51 @@ class ReferenceLibraryService:
             raise ReferenceNotFound("Referência não encontrada.")
         return self.get_track(track.id)
 
+    @contextmanager
+    def _mutation_guard(self, track_id: str) -> Iterator[None]:
+        """Serializa mutações de uma referência contra um job ativo nela.
+
+        Enquanto a análise está em curso, edições de notas/status, importação
+        MIDI e exclusão são rejeitadas para não competir com o commit final.
+        O lock é reentrante para permitir chamadas internas do próprio serviço.
+        """
+        self._ensure_recovered()
+        with self._job_lock:
+            job = self._active_job
+            if (
+                job is not None
+                and job.track_id == track_id
+                and job.state in {"running", "cancelling", "finalizing"}
+            ):
+                raise ReferenceExtractionError(
+                    "A referência está em análise. Aguarde a conclusão ou "
+                    "cancele antes de alterá-la.",
+                    code="reference_extraction_busy",
+                )
+            yield
+
     def _restore_after_extraction_failure(self, track: ReferenceTrack) -> None:
         status = ProcessingStatus.FAILED
         if track.note_sequence is not None and track.processing_status in {
             ProcessingStatus.NEEDS_REVIEW,
             ProcessingStatus.COMPLETED,
+            ProcessingStatus.CANCELLED,
         }:
             status = track.processing_status
+        restored = False
         try:
             self.update_processing_status(track.id, status)
-        except ReferenceError:
+            restored = True
+        except Exception:
             logger.warning(
                 "Não foi possível restaurar o estado da referência %s.",
                 track.id,
                 exc_info=True,
             )
+        if not restored:
+            # Permite que uma operação futura tente recuperar o estado órfão
+            # caso o SQLite volte a responder.
+            self._recovered = False
 
     def create_track(
         self,
@@ -688,27 +1174,38 @@ class ReferenceLibraryService:
         if unknown:
             raise ReferenceValidationError(f"Campos não editáveis: {', '.join(sorted(unknown))}.")
 
-        track = self.get_track(track_id)
-        updated = replace(
-            track,
-            **changes,
-            updated_at=datetime.now(UTC),
-        )
-        if not self._repository.update_metadata(updated):
-            raise ReferenceNotFound("Referência não encontrada.")
-        return self.get_track(track_id)
+        with self._mutation_guard(track_id):
+            track = self.get_track(track_id)
+            updated = replace(
+                track,
+                **changes,
+                updated_at=datetime.now(UTC),
+            )
+            if not self._repository.update_metadata(updated):
+                raise ReferenceNotFound("Referência não encontrada.")
+            return self.get_track(track_id)
 
     def update_processing_status(self, track_id: str, status: ProcessingStatus) -> ReferenceTrack:
+        self._ensure_recovered()
         if not isinstance(status, ProcessingStatus):
             raise ReferenceValidationError("Estado de processamento inválido.")
-        if not self._repository.update_processing_status(track_id, status, datetime.now(UTC)):
-            raise ReferenceNotFound("Referência não encontrada.")
-        return self.get_track(track_id)
+        return self._transition_status(track_id, status)
+
+    def update_manual_processing_status(
+        self, track_id: str, status: ProcessingStatus
+    ) -> ReferenceTrack:
+        """Atualiza o status pelo endpoint genérico sem fabricar estados de job."""
+        if not isinstance(status, ProcessingStatus):
+            raise ReferenceValidationError("Estado de processamento inválido.")
+        ensure_manual_status_update(status)
+        with self._mutation_guard(track_id):
+            return self._transition_status(track_id, status)
 
     def delete_track(self, track_id: str) -> None:
-        track = self.get_track(track_id)
-        if not self._repository.delete(track_id):
-            raise ReferenceNotFound("Referência não encontrada.")
+        with self._mutation_guard(track_id):
+            track = self.get_track(track_id)
+            if not self._repository.delete(track_id):
+                raise ReferenceNotFound("Referência não encontrada.")
         self._delete_file_quietly(track.audio.storage_key)
 
     def _delete_file_quietly(self, storage_key: str) -> None:

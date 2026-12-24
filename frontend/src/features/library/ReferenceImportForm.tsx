@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { isApiAbort } from '../../services/api/client'
 import type { ReferenceImportInput } from '../../types/reference'
 import { errorMessage } from '../../utils/errors'
+import { formatElapsedSeconds } from './processingState'
 import { parseBpmInput, titleFromFilename, validateTitle } from './referenceFormat'
 
 interface ReferenceImportFormProps {
-  onCreate: (input: ReferenceImportInput) => Promise<void>
+  onCreate: (input: ReferenceImportInput, options?: { signal?: AbortSignal }) => Promise<void>
   onCancel: () => void
 }
 
@@ -18,6 +20,25 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
   const [timeSignature, setTimeSignature] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [uploadStartedAt, setUploadStartedAt] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const controllerRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      controllerRef.current?.abort()
+      controllerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!submitting) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [submitting])
 
   function chooseFile(next: File | null) {
     setFile(next)
@@ -46,22 +67,47 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
     }
 
     setError(null)
+    const controller = new AbortController()
+    controllerRef.current = controller
+    const startedAt = Date.now()
+    setUploadStartedAt(startedAt)
+    setNow(startedAt)
     setSubmitting(true)
     try {
-      await onCreate({
-        audio: file,
-        title: title.trim(),
-        artist: artist.trim() || undefined,
-        bpm: bpm.value,
-        keySignature: keySignature.trim() || undefined,
-        timeSignature: timeSignature.trim() || undefined,
-      })
+      await onCreate(
+        {
+          audio: file,
+          title: title.trim(),
+          artist: artist.trim() || undefined,
+          bpm: bpm.value,
+          keySignature: keySignature.trim() || undefined,
+          timeSignature: timeSignature.trim() || undefined,
+        },
+        { signal: controller.signal },
+      )
     } catch (failure) {
-      setError(errorMessage(failure))
+      if (mountedRef.current && controllerRef.current === controller) {
+        setError(isApiAbort(failure) ? 'Envio cancelado.' : errorMessage(failure))
+      }
     } finally {
-      setSubmitting(false)
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+        if (mountedRef.current) {
+          setSubmitting(false)
+          setUploadStartedAt(null)
+        }
+      }
     }
   }
+
+  function cancelImport() {
+    controllerRef.current?.abort()
+    controllerRef.current = null
+    onCancel()
+  }
+
+  const uploadElapsed =
+    uploadStartedAt === null ? 0 : Math.max(0, Math.floor((now - uploadStartedAt) / 1000))
 
   return (
     <form className="import-form" onSubmit={submit} aria-labelledby="import-title">
@@ -73,8 +119,8 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
             e AAC.
           </p>
         </div>
-        <button type="button" className="button button--ghost" onClick={onCancel}>
-          Cancelar
+        <button type="button" className="button button--ghost" onClick={cancelImport}>
+          {submitting ? 'Cancelar envio' : 'Cancelar'}
         </button>
       </div>
 
@@ -154,6 +200,13 @@ export function ReferenceImportForm({ onCreate, onCancel }: ReferenceImportFormP
           />
         </label>
       </div>
+
+      {submitting && (
+        <p className="import-form__status" role="status" aria-live="polite">
+          Enviando áudio para a biblioteca…{' '}
+          {uploadElapsed > 0 && `(${formatElapsedSeconds(uploadElapsed)})`}
+        </p>
+      )}
 
       {error && (
         <p className="form-error" role="alert">

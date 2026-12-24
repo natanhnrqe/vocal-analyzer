@@ -50,8 +50,9 @@ export function LibraryPage() {
 
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
 
-    listReferences().then(
+    listReferences({ signal: controller.signal }).then(
       (result) => {
         if (!active) return
         setTracks(result.items)
@@ -77,6 +78,7 @@ export function LibraryPage() {
 
     return () => {
       active = false
+      controller.abort()
     }
   }, [refreshToken])
 
@@ -85,8 +87,9 @@ export function LibraryPage() {
     if (!id) return
 
     let active = true
+    const controller = new AbortController()
 
-    getReference(id).then(
+    getReference(id, { signal: controller.signal }).then(
       (result) => {
         if (!active) return
         setDetail(result)
@@ -102,11 +105,12 @@ export function LibraryPage() {
 
     return () => {
       active = false
+      controller.abort()
     }
   }, [selectedId, detailToken])
 
-  async function handleCreate(input: ReferenceImportInput) {
-    const created = await createReference(input)
+  async function handleCreate(input: ReferenceImportInput, options: { signal?: AbortSignal } = {}) {
+    const created = await createReference(input, options)
     setShowImport(false)
     setTracks((current) => [summaryFromDetail(created), ...current])
     selectTrack(created.id)
